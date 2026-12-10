@@ -1,0 +1,41 @@
+# Paare – eingebauter Standardsatz für paarsuche.html
+#
+# Eine Zeile je Thema:  Thema: Karte A = Karte B; Karte A = Karte B; …
+#   Ein Thema darf auf mehreren Zeilen stehen. Ohne „Thema:“ gilt das Thema „Allgemein“.
+#   Je Karte höchstens 40 Zeichen; „=“ und „;“ dürfen im Kartentext nicht vorkommen.
+# Eine Runde nimmt alle Paare aus EINEM Thema, das genug Paare hat.
+# Zeilen mit # am Anfang und Leerzeilen werden übergangen.
+# Gespielt über das Codewort: 3. Ziffer 0 = Paare von hier, die Ziffern danach = Anzahl
+# (siehe <spiel>.txt im Ordner des Genres).
+# Nach Änderungen neu bauen:  python3 build.py paarsuche
+
+Hauptstädte: Frankreich = Paris; Italien = Rom; Spanien = Madrid; Portugal = Lissabon; Polen = Warschau;
+Hauptstädte: Tschechien = Prag; Österreich = Wien; Schweiz = Bern; Niederlande = Amsterdam; Belgien = Brüssel;
+Hauptstädte: Dänemark = Kopenhagen; Schweden = Stockholm; Norwegen = Oslo; Finnland = Helsinki; Irland = Dublin;
+Hauptstädte: Griechenland = Athen; Ungarn = Budapest; Kanada = Ottawa; Australien = Canberra; Japan = Tokio
+
+Englisch – Deutsch: apple = Apfel; house = Haus; tree = Baum; river = Fluss; bridge = Brücke; cheese = Käse;
+Englisch – Deutsch: chair = Stuhl; window = Fenster; key = Schlüssel; cloud = Wolke; knife = Messer; spoon = Löffel;
+Englisch – Deutsch: mirror = Spiegel; pillow = Kissen; ladder = Leiter; cow = Kuh; frog = Frosch; bee = Biene
+
+Gegensätze: heiß = kalt; hell = dunkel; laut = leise; schnell = langsam; voll = leer; hart = weich; alt = jung;
+Gegensätze: oben = unten; früh = spät; nah = fern; dick = dünn; nass = trocken; süß = sauer; offen = geschlossen;
+Gegensätze: Anfang = Ende; Tag = Nacht
+
+Abkürzungen: z. B. = zum Beispiel; usw. = und so weiter; ca. = circa; bzw. = beziehungsweise; d. h. = das heißt;
+Abkürzungen: u. a. = unter anderem; ggf. = gegebenenfalls; Nr. = Nummer; Str. = Straße; Tel. = Telefon;
+Abkürzungen: MfG = mit freundlichen Grüßen; i. A. = im Auftrag; Abt. = Abteilung; inkl. = inklusive; max. = maximal
+
+Bücher und ihre Autoren: Faust = Goethe; Die Räuber = Schiller; Die Verwandlung = Kafka; Der Zauberberg = Thomas Mann;
+Bücher und ihre Autoren: Die Blechtrommel = Günter Grass; Nathan der Weise = Lessing; Effi Briest = Fontane;
+Bücher und ihre Autoren: Der Steppenwolf = Hermann Hesse; Die Physiker = Dürrenmatt; Woyzeck = Büchner;
+Bücher und ihre Autoren: Max und Moritz = Wilhelm Busch; Emil und die Detektive = Erich Kästner; Momo = Michael Ende;
+Bücher und ihre Autoren: Das Parfum = Patrick Süskind; Romeo und Julia = Shakespeare
+
+Chemische Elemente: H = Wasserstoff; O = Sauerstoff; C = Kohlenstoff; N = Stickstoff; Fe = Eisen; Au = Gold;
+Chemische Elemente: Ag = Silber; Cu = Kupfer; Na = Natrium; K = Kalium; Ca = Calcium; Pb = Blei; Hg = Quecksilber;
+Chemische Elemente: Zn = Zink; He = Helium; Sn = Zinn
+
+Tiere und ihre Jungen: Pferd = Fohlen; Kuh = Kalb; Schaf = Lamm; Hund = Welpe; Schwein = Ferkel; Huhn = Küken;
+Tiere und ihre Jungen: Ziege = Zicklein; Reh = Kitz; Frosch = Kaulquappe; Wildschwein = Frischling; Gans = Gössel;
+Tiere und ihre Jungen: Schmetterling = Raupe

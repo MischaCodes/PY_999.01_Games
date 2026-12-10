@@ -1,0 +1,20 @@
+[project]
+name = "spiele"
+version = "0.1.0"
+description = "Python-Fassung der Spiele aus P999.01_Games (gleiche Codewörter und Prüfcodes wie im Browser)"
+requires-python = ">=3.14"
+dependencies = ["PySide6"]
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

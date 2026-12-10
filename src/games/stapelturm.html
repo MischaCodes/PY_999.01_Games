@@ -1,0 +1,212 @@
+@@title Stapelturm
+@@sub Ein Turmbau-Spiel.
+@@known Stack
+@@genre Geschicklichkeit
+@@css
+  /* Punkte blinken kurz in Warnfarbe, wenn es Punkte gibt (Klasse .up, siehe bump()). */
+  .score.up { color: var(--warn); }
+  .play { outline: none; }
+  /* Spielfeld als Canvas, 400 × 500 Einheiten (4:5); ein Tipp irgendwo darauf lässt den Block fallen. */
+  canvas#cv { display: block; width: min(100%, 440px, calc(62vh * 4 / 5)); aspect-ratio: 4 / 5; margin: 0 auto;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--well); touch-action: none; cursor: pointer; }
+  .stats { display: flex; justify-content: center; gap: 22px; margin-top: 10px; }
+  .stats .lbl { color: var(--muted); font-size: .8rem; margin: 0; text-align: center; }
+  .stats .val { font: 700 1.2rem/1.2 ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; text-align: center; }
+  .stats .val.low { color: var(--warn); }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (Breite und Tempo der Blöcke).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in stapelturm.txt. -->
+{{levels:breit · langsam|breit · ruhig|mittel · flott|schmal · schnell|schmal · sehr schnell}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (breit · ruhig)}}
+@@rules
+        <li>Ein <b>Block</b> pendelt über dem Turm hin und her. Tippe aufs Spielfeld (oder <kbd>Leertaste</kbd>), um ihn fallen zu lassen.</li>
+        <li>Was über den Block darunter hinausragt, wird abgeschnitten – der Turm wird schmaler. Triffst du ihn ganz, ist das Spiel vorbei.</li>
+        <li>Ein <b>genauer Treffer</b> (fast deckungsgleich) bringt 20 Punkte extra; drei genaue in Folge machen den Block wieder etwas breiter.</li>
+        <li>Je Etage 10 Punkte, und es wird mit jeder Etage etwas schneller. Wer die meisten Punkte hat, gewinnt.</li>
+@@game
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta" id="meta"></div>
+      </div>
+      <!-- tabindex: das Spielfeld kann den Fokus bekommen und empfängt so die Leertaste -->
+      <div class="play" id="play" tabindex="0" aria-label="Spielfeld"><canvas id="cv"></canvas></div>
+      <div class="stats">
+        <div><p class="lbl">Etage</p><div class="val" id="floor">0</div></div>
+        <div><p class="lbl">Genau in Folge</p><div class="val" id="streak">0</div></div>
+        <div id="timeBox"><p class="lbl">Restzeit</p><div class="val" id="time">0:00</div></div>
+      </div>
+    </div>
+@@js
+{{include:canvas.js}}
+
+/* ===== Stapelturm: Logik ===== */
+/* Spielfeld VW × VH Einheiten. Jeder Block ist { x (linke Kante), w (Breite) } auf seiner Etage;
+   Etage k liegt k Blockhöhen über dem Boden. Die Kamera fährt mit dem Turm nach oben. */
+const VW = 400, VH = 500, BH = 22, GROUND = 470;
+const PERFECT = 4, PERFECT_GROW = 8, FLOOR_POINTS = 10, PERFECT_POINTS = 20;
+// Spielstärke → Startbreite und Starttempo des pendelnden Blocks (Einheiten/s).
+const LEVELS = { 1: { w: 200, speed: 110 }, 2: { w: 190, speed: 140 }, 3: { w: 165, speed: 170 }, 4: { w: 140, speed: 200 }, 5: { w: 125, speed: 230 } };
+
+// Tempo auf Etage k: je Etage 4 % schneller.
+function speedAt(cfg, k) { return cfg.speed * (1 + 0.04 * k); }
+
+const GAME = scoreGame("stapelturm", "Etage");
+
+/* ===== Stapelturm: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  /* tower: liegende Blöcke (Index = Etage); cur: pendelnder Block { x, w, dir }; debris: abgeschnittene Stücke
+     { x, y, w, vy, color }; streak: genaue Treffer in Folge; camY: Kamerahöhe (geglättet).
+     mode: „play“ oder „over“ (Block daneben, kurze Pause bis zum Ergebnis). */
+  let cfg = null, strength = 1, limit = 0, rnd = null, tower = [], cur = null, debris = [], streak = 0, camY = 0;
+  let points = 0, mode = "play", freeze = 0, playing = false, timeUp = false, t = 0, scale = 1, timeLeft = null, colors = {}, flashT = 0;
+
+  const cv = $("cv"), ctx = cv.getContext("2d"), sparkle = sparks();   // Funken (nur Bild)
+  const loop = gameLoop(step);
+
+  function readColors() {
+    colors = cssColors({ ink: "--ink", panel: "--panel", muted: "--muted", line: "--line", lamp: "--lamp", ok: "--ok", accent: "--accent" });
+    colors.p = Object.values(cssColors({ a: "--p1", b: "--p5", c: "--p3", d: "--p2", e: "--p4", f: "--p6" }));
+  }
+
+  // Start: Fundament legen, ersten Block pendeln lassen, Schleife starten.
+  UI.start((p) => {
+    strength = p.level; limit = p.limit; cfg = LEVELS[strength];
+    rnd = seeded("stapelturm", p.word, strength);
+    tower = [{ x: (VW - cfg.w) / 2, w: cfg.w }]; debris = []; streak = 0; camY = 0; points = 0; t = 0;
+    mode = "play"; timeUp = false;
+    $("meta").textContent = levelText(strength) + " · " + limitText(limit);
+    $("timeBox").hidden = !limit;
+    timeLeft = limitWatch(limit, $("time"));
+    readColors(); scale = fitCanvas(cv, VW);
+    spawn();
+    playing = true;
+    loop.start();
+    $("play").focus();
+  });
+
+  window.addEventListener("resize", () => { if (playing) { scale = fitCanvas(cv, VW); draw(); } });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); if (playing) draw(); });
+
+  // Neuer Block mit der Breite des obersten; er startet ganz im Bild am linken oder rechten Rand (Seite aus dem Codewort).
+  function spawn() {
+    const top = tower[tower.length - 1], left = rnd() < 0.5;
+    cur = { x: left ? 0 : VW - top.w, w: top.w, dir: left ? 1 : -1 };
+  }
+
+  function step(dt) {
+    t += dt;
+    if (timeLeft()) { timeUp = true; return end(); }
+    update(dt);
+    if (playing) draw();
+  }
+
+  // Block pendeln lassen (bleibt ganz im Bild), Trümmer fallen, Kamera folgt dem Turm.
+  function update(dt) {
+    flashT = Math.max(0, flashT - dt);
+    sparkle.update(dt);
+    for (const d of debris) { d.vy += 900 * dt; d.y += d.vy * dt; }
+    debris = debris.filter((d) => d.y < VH - camY + 60);    // sichtbar ist y von −camY bis VH − camY
+    camY += (Math.max(0, (tower.length - 12) * BH) - camY) * Math.min(1, dt * 4);
+    if (mode === "over") { if ((freeze -= dt) <= 0) end(); return; }
+    cur.x += cur.dir * speedAt(cfg, tower.length) * dt;
+    if (cur.x < 0 && cur.dir < 0) { cur.x = 0; cur.dir = 1; }                 // an den Rändern umkehren
+    if (cur.x > VW - cur.w && cur.dir > 0) { cur.x = VW - cur.w; cur.dir = -1; }
+  }
+
+  // Fallen lassen: Überlappung mit dem obersten Block bleibt, der Rest wird zu Trümmern.
+  function drop() {
+    if (!playing || mode !== "play") return;
+    const top = tower[tower.length - 1], y = GROUND - tower.length * BH;
+    let x = cur.x, w = cur.w;
+    if (Math.abs(x - top.x) <= PERFECT) {
+      // Genauer Treffer: exakt auf den Block darunter setzen; drei in Folge machen ihn breiter.
+      x = top.x; streak++;
+      points += PERFECT_POINTS; flashT = 0.35;
+      sparkle.burst(x + w / 2, y + BH, colors.lamp, 20, 140);
+      SFX.play("good", 1 + 0.06 * Math.min(streak, 10));
+      if (streak % 3 === 0) { const g = Math.min(PERFECT_GROW, cfg.w - w); x -= g / 2; w += g; }
+    } else {
+      streak = 0;
+      const l = Math.max(x, top.x), r = Math.min(x + w, top.x + top.w);
+      if (r <= l) {                                    // ganz daneben
+        debris.push({ x, y, w, vy: 0, color: colorOf(tower.length) });
+        mode = "over"; freeze = 1.3; cur = null;
+        SFX.play("bad");
+        return;
+      }
+      if (x < l) debris.push({ x, y, w: l - x, vy: 0, color: colorOf(tower.length) });
+      if (x + w > r) debris.push({ x: r, y, w: x + w - r, vy: 0, color: colorOf(tower.length) });
+      x = l; w = r - l;
+      SFX.play("thud", 1 + 0.02 * Math.min(tower.length, 30));
+    }
+    tower.push({ x, w });
+    points += FLOOR_POINTS;
+    bump($("score"));
+    spawn();
+  }
+
+  // Farbe je Etage: die Farben der Reihe nach, damit man die Etagen gut unterscheidet.
+  function colorOf(k) { return colors.p[k % colors.p.length]; }
+
+  // Ein Block mit Verlauf, heller Oberkante und Fensterreihe (wirkt wie ein Stockwerk).
+  function drawBlock(x, y, w, color, alpha) {
+    ctx.globalAlpha = alpha;
+    gradRect(ctx, x, y, w, BH - 2, color, 3);
+    ctx.fillStyle = "rgba(255,255,255,.45)"; ctx.fillRect(x + 2, y + 1, Math.max(0, w - 4), 2);
+    ctx.fillStyle = "rgba(255,255,255,.35)";
+    for (let wx = x + 6; wx + 5 < x + w - 3; wx += 12) ctx.fillRect(wx, y + BH * 0.35, 5, BH * 0.3);
+    ctx.globalAlpha = 1;
+  }
+
+  // Zeichnen: Boden, Turm, pendelnder Block mit Hilfslinie, Trümmer, Hinweistext, Zähler.
+  function draw() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(scale, 0, 0, scale, 0, camY * scale);
+    const ground = ctx.createLinearGradient(0, GROUND, 0, GROUND + 60);   // Wiese
+    ground.addColorStop(0, shade(colors.ok, 0.1)); ground.addColorStop(1, shade(colors.ok, -0.5));
+    ctx.fillStyle = ground;
+    ctx.fillRect(-10, GROUND, VW + 20, 400);
+    tower.forEach((b, k) => drawBlock(b.x, GROUND - (k + 1) * BH, b.w, colorOf(k), 1));
+    if (cur) {
+      const y = GROUND - (tower.length + 1) * BH, top = tower[tower.length - 1];
+      ctx.globalAlpha = 0.3; ctx.fillStyle = colors.ink;           // Kanten des Blocks darunter als Zielhilfe
+      ctx.fillRect(top.x, y, 1.5, BH * 2); ctx.fillRect(top.x + top.w - 1.5, y, 1.5, BH * 2);
+      ctx.globalAlpha = 1;
+      glow(ctx, colorOf(tower.length), 12);
+      drawBlock(cur.x, y, cur.w, colorOf(tower.length), 1);
+      glow(ctx);
+    }
+    for (const d of debris) drawBlock(d.x, d.y, d.w, d.color, 0.8);
+    ctx.globalAlpha = 1;
+    sparkle.draw(ctx);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    if (flashT > 0) { ctx.globalAlpha = flashT / 0.35; drawBanner(ctx, "Genau!", VW / 2, 60, 18, colors); ctx.globalAlpha = 1; }
+    if (mode === "over") drawBanner(ctx, "Daneben!", VW / 2, VH * 0.4, 22, colors);
+    $("score").textContent = points;
+    $("floor").textContent = tower.length - 1;
+    $("streak").textContent = streak;
+  }
+
+  // Eingabe: Tipp/Klick aufs Spielfeld oder Leertaste (nicht wiederholen, wenn gehalten).
+  cv.addEventListener("pointerdown", (ev) => { ev.preventDefault(); $("play").focus(); drop(); });
+  $("play").addEventListener("keydown", (ev) => { if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); if (!ev.repeat) drop(); } });
+
+  // Spielende: Schleife anhalten, Ergebnis zeigen.
+  function end() {
+    if (!playing) return;
+    playing = false;
+    loop.stop();
+    draw();
+    const floors = tower.length - 1;
+    UI.finish({
+      title: (timeUp ? "Zeit abgelaufen – " : "Turm fertig – ") + points + " Punkte",
+      text: floors + (floors === 1 ? " Etage" : " Etagen") + " gebaut. Deine Ergebniszeile:",
+      fields: [levelText(strength), limitText(limit), points + " Punkte", "Etage " + floors],
+      delay: 600,
+    });
+  }
+})();

@@ -1,0 +1,303 @@
+@@title Orbitschleuder
+@@sub Ein Weltraum-Zielspiel mit Schwerkraft.
+@@genre Weltraum
+@@css
+  /* Punkte blinken kurz in Warnfarbe, wenn es Punkte gibt (Klasse .up, siehe bump()). */
+  .score.up { color: var(--warn); }
+  .play { outline: none; }
+  /* Spielfeld als Canvas, 400 × 500 Einheiten (4:5). Zielen durch Ziehen vom Startplatz aus. */
+  canvas#cv { display: block; width: min(100%, 440px, calc(60vh * 4 / 5)); aspect-ratio: 4 / 5; margin: 0 auto;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--well); touch-action: none; cursor: crosshair; }
+  .stats { display: flex; justify-content: center; gap: 18px; margin-top: 10px; }
+  .stats .lbl { color: var(--muted); font-size: .8rem; margin: 0; text-align: center; }
+  .stats .val { font: 700 1.2rem/1.2 ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; text-align: center; }
+  .stats .val.low { color: var(--warn); }
+  .pad { display: flex; gap: 8px; justify-content: center; margin-top: 12px; flex-wrap: wrap; }
+  .pad button { min-width: 56px; padding: 12px 8px; font-size: 1.05rem; touch-action: none; user-select: none; -webkit-user-select: none; }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 4 Min), 2. Spielstärke (Planeten, Zielgröße, Flugvorschau).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in orbit.txt. -->
+{{levels:1 Planet · große Vorschau|2 Planeten · Vorschau|2 Planeten · kurze Vorschau|3 Planeten · ohne Vorschau|3 Planeten · kleines Ziel}}
+{{limit:4}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (2 Planeten · Vorschau)}}
+@@rules
+        <li>Schieße eine <b>Sonde</b> vom Startplatz links ins <b>Ziel</b> (Ring). Die <b>Planeten</b> dazwischen ziehen sie mit ihrer Schwerkraft an –
+          nutze das, um sie um die Kurve zu schleudern. Trifft sie einen Planeten oder fliegt sie davon, ist der Versuch vorbei.</li>
+        <li>Zielen: auf dem Spielfeld vom Startplatz aus <b>nach hinten ziehen</b> (wie bei einer Steinschleuder) und loslassen.
+          Je weiter du ziehst, desto schneller fliegt sie. Tastatur: <kbd>↑</kbd> <kbd>↓</kbd> Richtung, <kbd>←</kbd> <kbd>→</kbd> Stärke, <kbd>Leertaste</kbd> starten.</li>
+        <li>Je Aufgabe drei Versuche: Treffer im ersten bringt 100 Punkte, im zweiten 60, im dritten 30. Danach kommt die nächste Aufgabe.</li>
+        <li>Das Spiel endet mit dem Zeitlimit. Wer die meisten Punkte hat, gewinnt.</li>
+@@game
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta" id="meta"></div>
+      </div>
+      <!-- tabindex: das Spielfeld kann den Fokus bekommen und empfängt so die Tasten -->
+      <div class="play" id="play" tabindex="0" aria-label="Spielfeld"><canvas id="cv"></canvas></div>
+      <div class="stats">
+        <div><p class="lbl">Aufgabe</p><div class="val" id="task">1</div></div>
+        <div><p class="lbl">Versuch</p><div class="val" id="try">1</div></div>
+        <div><p class="lbl">Treffer</p><div class="val" id="hits">0</div></div>
+        <div id="timeBox"><p class="lbl">Restzeit</p><div class="val" id="time">0:00</div></div>
+      </div>
+      <div class="pad">
+        <button data-hold="up" aria-label="Richtung nach oben">↑</button>
+        <button data-hold="down" aria-label="Richtung nach unten">↓</button>
+        <button data-hold="less" aria-label="Schwächer">−</button>
+        <button data-hold="more" aria-label="Stärker">+</button>
+        <button id="fireBtn" aria-label="Starten">Start</button>
+      </div>
+    </div>
+@@js
+{{include:canvas.js}}
+
+/* ===== Orbitschleuder: Logik ===== */
+/* Spielfeld VW × VH Einheiten. Die Sonde startet bei LAUNCH mit Richtung aim (Bogenmaß, 0 = nach rechts,
+   negativ = nach oben) und Tempo power. Jeder Planet { x, y, r, m } zieht sie mit m / Abstand² an
+   (vereinfachte Schwerkraft). Gerechnet wird in festen kleinen Zeitschritten (DT), damit die Flugbahn
+   für alle gleich ist – auch die Vorschau nutzt genau dieselbe Rechnung. */
+const VW = 400, VH = 500, LAUNCH = [36, 250], DT = 1 / 240, MAX_T = 9, MARGIN = 90;
+const MIN_POW = 60, MAX_POW = 260, AIM_SPEED = 1.2, POW_SPEED = 120, TRY_POINTS = [100, 60, 30];
+// Spielstärke → Zahl der Planeten, Zielradius, Länge der Flugvorschau (Sekunden).
+const LEVELS = { 1: { planets: 1, goal: 24, preview: 1.4 }, 2: { planets: 2, goal: 21, preview: 0.9 }, 3: { planets: 2, goal: 19, preview: 0.45 },
+                 4: { planets: 3, goal: 17, preview: 0 }, 5: { planets: 3, goal: 14, preview: 0 } };
+
+/* Aufgabe k aus dem Codewort: Ziel rechts, Planeten dazwischen (nicht zu nah am Start, am Ziel oder
+   aneinander). Mindestens ein Planet liegt ungefähr auf der Linie Start–Ziel, damit man nicht einfach
+   geradeaus schießen kann. Jede Aufgabe wird auf Lösbarkeit geprüft, sonst neu gewürfelt. */
+function makeTask(word, level, k) {
+  const cfg = LEVELS[level], rnd = seeded("orbit", word, level, k);
+  for (let layout = 0; ; layout++) {
+    const goal = { x: 330 + rnd() * 40, y: 60 + rnd() * 380, r: cfg.goal };
+    const planets = [];
+    for (let tries = 0; planets.length < cfg.planets && tries < 500; tries++) {
+      const first = !planets.length, f = 0.35 + rnd() * 0.3;
+      const x = first ? LAUNCH[0] + (goal.x - LAUNCH[0]) * f : 110 + rnd() * 190;
+      const y = first ? LAUNCH[1] + (goal.y - LAUNCH[1]) * f + (rnd() - 0.5) * 30 : 50 + rnd() * 400;
+      const r = 16 + rnd() * 18, m = r * r * (180 + rnd() * 120);
+      const far = (a, b, d) => Math.hypot(a[0] - b[0], a[1] - b[1]) > d;
+      if (far([x, y], LAUNCH, r + 70) && far([x, y], [goal.x, goal.y], r + goal.r + 35) && planets.every((p) => far([x, y], [p.x, p.y], r + p.r + 40))) planets.push({ x, y, r, m });
+    }
+    const task = { goal, planets };
+    if (layout >= 40 || solvable(task)) return task;
+  }
+}
+
+// Gibt es überhaupt einen Treffer? Grobe Suche über Richtungen und Stärken (beim Erzeugen jeder Aufgabe).
+function solvable(task) {
+  for (let pw = MIN_POW; pw <= MAX_POW; pw += 20) for (let a = -1.4; a <= 1.4; a += 0.05) if (simulate(task, a, pw, MAX_T).result === "hit") return true;
+  return false;
+}
+
+/* Flugbahn berechnen: liefert die Punkte (jeder 4. Schritt) und das Ergebnis „hit“, „crash“ oder „lost“.
+   upTo begrenzt die Flugzeit (für die Vorschau). */
+function simulate(task, aim, power, upTo) {
+  let x = LAUNCH[0], y = LAUNCH[1], vx = Math.cos(aim) * power, vy = Math.sin(aim) * power;
+  const pts = [[x, y]];
+  for (let s = 0, n = Math.min(MAX_T, upTo) / DT; s < n; s++) {
+    let ax = 0, ay = 0;
+    for (const p of task.planets) {
+      const dx = p.x - x, dy = p.y - y, d2 = dx * dx + dy * dy, d = Math.sqrt(d2);
+      if (d < p.r) return { pts, result: "crash" };
+      ax += (p.m * dx) / (d2 * d); ay += (p.m * dy) / (d2 * d);
+    }
+    vx += ax * DT; vy += ay * DT; x += vx * DT; y += vy * DT;
+    if (s % 4 === 0) pts.push([x, y]);
+    if (Math.hypot(x - task.goal.x, y - task.goal.y) < task.goal.r) { pts.push([x, y]); return { pts, result: "hit" }; }
+    if (x < -MARGIN || x > VW + MARGIN || y < -MARGIN || y > VH + MARGIN) return { pts, result: "lost" };
+  }
+  return { pts, result: upTo < MAX_T ? "open" : "lost" };
+}
+
+const GAME = scoreGame("orbit", "Aufgabe");
+
+/* ===== Orbitschleuder: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  // task: aktuelle Aufgabe; k: ihre Nummer; tryNo: Versuch 1–3; aim/power: Zielrichtung und Stärke;
+  // flight: laufender Flug { pts, result, shown } (Bahn wird nach und nach gezeigt); drag: Ziehen aktiv.
+  let word = "", cfg = null, strength = 1, limit = 0, k = 1, task = null, tryNo = 1, aim = -0.2, power = 150, flight = null, drag = false, hits = 0, stars = [], trails = [];
+  let points = 0, mode = "aim", freeze = 0, note = "", playing = false, timeUp = false, t = 0, scale = 1, timeLeft = null, colors = {};
+
+  const cv = $("cv"), ctx = cv.getContext("2d"), sparkle = sparks();   // Funken (nur Bild)
+  const held = heldKeys($("play"), { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "less", ArrowRight: "more" });
+  holdButtons(".pad button[data-hold]", held);
+  const loop = gameLoop(step);
+
+  function readColors() {
+    colors = cssColors({ ink: "--ink", panel: "--panel", muted: "--muted", line: "--line", accent: "--accent", lamp: "--lamp", bad: "--bad", ok: "--ok", warn: "--warn", p5: "--p5", p2: "--p2" });
+  }
+
+  UI.start((p) => {
+    word = p.word; strength = p.level; limit = p.limit; cfg = LEVELS[strength];
+    k = 1; points = 0; hits = 0; t = 0; timeUp = false;
+    stars = makeStars(seeded("orbit", word, "sterne"), 70, VW, VH);
+    $("meta").textContent = levelText(strength) + " · " + limitText(limit);
+    $("timeBox").hidden = !limit;
+    timeLeft = limitWatch(limit, $("time"));
+    readColors(); scale = fitCanvas(cv, VW);
+    newTask();
+    playing = true;
+    loop.start();
+    $("play").focus();
+  });
+
+  window.addEventListener("resize", () => { if (playing) { scale = fitCanvas(cv, VW); draw(); } });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); if (playing) draw(); });
+
+  function newTask() { task = makeTask(word, strength, k); tryNo = 1; trails = []; flight = null; mode = "aim"; }
+
+  function step(dt) {
+    t += dt;
+    if (timeLeft()) { timeUp = true; return end(); }
+    update(dt);
+    if (playing) draw();
+  }
+
+  function update(dt) {
+    sparkle.update(dt);
+    if (mode === "aim") {
+      if (held.has("up")) aim -= AIM_SPEED * dt;
+      if (held.has("down")) aim += AIM_SPEED * dt;
+      if (held.has("less")) power -= POW_SPEED * dt;
+      if (held.has("more")) power += POW_SPEED * dt;
+      aim = clamp(aim, -1.5, 1.5); power = clamp(power, MIN_POW, MAX_POW);
+      return;
+    }
+    if (mode === "fly") {
+      // Bahn mit Flugtempo abspielen (sie ist schon fertig berechnet).
+      flight.shown = Math.min(flight.pts.length, flight.shown + dt / (4 * DT));
+      if (flight.shown >= flight.pts.length) finishTry();
+      return;
+    }
+    if ((freeze -= dt) <= 0) {
+      if (mode === "next") { k++; newTask(); } else mode = "aim";
+    }
+  }
+
+  // Starten: ganze Flugbahn berechnen, dann abspielen.
+  function fire() {
+    if (!playing || mode !== "aim") return;
+    const r = simulate(task, aim, power, MAX_T);
+    flight = { ...r, shown: 1 };
+    mode = "fly";
+    SFX.play("whoosh");
+  }
+
+  // Versuch auswerten: Treffer → Punkte und nächste Aufgabe; sonst nächster Versuch bzw. nach dem dritten weiter.
+  function finishTry() {
+    trails.push(flight.pts);
+    const [lx, ly] = flight.pts[flight.pts.length - 1];
+    if (flight.result === "hit") { sparkle.burst(lx, ly, colors.ok, 26, 140); SFX.play("level"); }
+    else if (flight.result === "crash") { sparkle.burst(lx, ly, colors.warn, 20, 120); SFX.play("boom"); }
+    else SFX.play("drop");
+    if (flight.result === "hit") {
+      const gain = TRY_POINTS[tryNo - 1];
+      points += gain; hits++; bump($("score"));
+      note = "Treffer! +" + gain; mode = "next"; freeze = 1.4;
+    } else if (tryNo >= 3) {
+      note = flight.result === "crash" ? "Aufgeschlagen – nächste Aufgabe" : "Daneben – nächste Aufgabe"; mode = "next"; freeze = 1.4;
+    } else {
+      tryNo++; note = flight.result === "crash" ? "Aufgeschlagen!" : "Daneben!"; mode = "wait"; freeze = 0.9;
+    }
+    flight = null;
+  }
+
+  // Zeichnen: Sterne, Planeten, Ziel, frühere Bahnen dieser Aufgabe, Vorschau, Zielpfeil, fliegende Sonde, Texte.
+  function draw() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    drawStars(ctx, stars, colors.ink, t, 0, 0);
+    task.planets.forEach((p, i) => {   // Planeten mit Atmosphäre, Schwerefeld als feine Ringe
+      const col = i % 2 ? colors.p2 : colors.p5;
+      ctx.strokeStyle = shade(col, 0.2, 0.12); ctx.lineWidth = 1;
+      for (let k = 1.4; k <= 2.6; k += 0.6) { ctx.beginPath(); ctx.arc(p.x, p.y, p.r * k, 0, 2 * Math.PI); ctx.stroke(); }
+      halo(ctx, p.x, p.y, p.r * 1.7, col, 0.45);
+      orb(ctx, p.x, p.y, p.r, col);
+      ctx.save(); ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 2 * Math.PI); ctx.clip();   // Wolkenbänder
+      ctx.strokeStyle = shade(col, 0.5, 0.25); ctx.lineWidth = p.r * 0.18;
+      for (const dy of [-0.45, 0, 0.4]) { ctx.beginPath(); ctx.moveTo(p.x - p.r, p.y + dy * p.r + Math.sin(t + i) * 2); ctx.lineTo(p.x + p.r, p.y + dy * p.r * 0.8); ctx.stroke(); }
+      ctx.restore();
+    });
+    const g = task.goal;   // Ziel: leuchtendes Tor
+    halo(ctx, g.x, g.y, g.r * 1.8, colors.ok, 0.5);
+    glow(ctx, colors.ok, 12);
+    ctx.strokeStyle = colors.ok; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(g.x, g.y, g.r, 0, 2 * Math.PI); ctx.stroke();
+    ctx.setLineDash([4, 5]); ctx.lineDashOffset = t * 12;
+    ctx.beginPath(); ctx.arc(g.x, g.y, g.r * 0.45 * (1 + 0.15 * Math.sin(t * 5)), 0, 2 * Math.PI); ctx.stroke();
+    ctx.setLineDash([]); ctx.lineDashOffset = 0;
+    glow(ctx);
+    ctx.lineWidth = 1.5;
+    for (const tr of trails) {
+      ctx.strokeStyle = colors.muted; ctx.globalAlpha = 0.45; ctx.setLineDash([2, 4]);
+      ctx.beginPath(); for (const [x, y] of tr) ctx.lineTo(x, y); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+    if (mode === "aim") {
+      if (cfg.preview) {
+        const pv = simulate(task, aim, power, cfg.preview);
+        ctx.fillStyle = colors.lamp;
+        pv.pts.forEach(([x, y], i) => { if (i % 3 === 0) { ctx.globalAlpha = 1 - i / pv.pts.length; ctx.beginPath(); ctx.arc(x, y, 1.8, 0, 2 * Math.PI); ctx.fill(); } });
+        ctx.globalAlpha = 1;
+      }
+      const len = 20 + (power / MAX_POW) * 50, ex = LAUNCH[0] + Math.cos(aim) * len, ey = LAUNCH[1] + Math.sin(aim) * len;
+      glow(ctx, colors.accent, 10);
+      ctx.strokeStyle = colors.accent; ctx.lineWidth = 3; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(LAUNCH[0], LAUNCH[1]); ctx.lineTo(ex, ey); ctx.stroke();
+      ctx.fillStyle = colors.accent;
+      polygon(ctx, ex, ey, 6, 3, aim); ctx.fill();
+      glow(ctx);
+    }
+    if (flight) {
+      const n = Math.floor(flight.shown), pts = flight.pts.slice(0, n);
+      glow(ctx, colors.lamp, 8);
+      ctx.strokeStyle = colors.lamp; ctx.lineWidth = 2;
+      ctx.beginPath(); for (const [x, y] of pts) ctx.lineTo(x, y); ctx.stroke();
+      glow(ctx);
+      const [x, y] = pts[pts.length - 1];
+      halo(ctx, x, y, 12, colors.lamp, 0.9);
+      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(x, y, 3, 0, 2 * Math.PI); ctx.fill();
+    }
+    sparkle.draw(ctx);
+    halo(ctx, LAUNCH[0], LAUNCH[1], 16, colors.accent, 0.5);           // Startplatz
+    orb(ctx, LAUNCH[0], LAUNCH[1], 8, "#c8ccff");
+    ctx.fillStyle = colors.muted; ctx.font = "600 12px system-ui, sans-serif"; ctx.textAlign = "left";
+    ctx.fillText("Stärke " + Math.round((100 * (power - MIN_POW)) / (MAX_POW - MIN_POW)) + " %", 10, VH - 12);
+    if (mode === "wait" || mode === "next") drawBanner(ctx, note, VW / 2, 40, 17, colors);
+    $("score").textContent = points;
+    $("task").textContent = k;
+    $("try").textContent = tryNo + "/3";
+    $("hits").textContent = hits;
+  }
+
+  // Ziehen wie bei einer Schleuder: Richtung = vom Finger zum Startplatz, Stärke = Ziehweite.
+  function aimFrom(ev) {
+    const [x, y] = pointerAt(cv, ev, VW), dx = LAUNCH[0] - x, dy = LAUNCH[1] - y, d = Math.hypot(dx, dy);
+    if (d < 8) return;
+    aim = clamp(Math.atan2(dy, dx), -1.5, 1.5);
+    power = clamp(MIN_POW + (d / 140) * (MAX_POW - MIN_POW), MIN_POW, MAX_POW);
+  }
+  cv.addEventListener("pointerdown", (ev) => { if (!playing || mode !== "aim") return; ev.preventDefault(); $("play").focus(); drag = true; cv.setPointerCapture(ev.pointerId); aimFrom(ev); });
+  cv.addEventListener("pointermove", (ev) => { if (drag) aimFrom(ev); });
+  cv.addEventListener("pointerup", () => { if (drag) { drag = false; fire(); } });
+  cv.addEventListener("pointercancel", () => (drag = false));
+  $("play").addEventListener("keydown", (ev) => { if (ev.key === " ") { ev.preventDefault(); if (!ev.repeat) fire(); } });
+  $("fireBtn").addEventListener("pointerdown", (ev) => { ev.preventDefault(); fire(); });
+
+  function end() {
+    if (!playing) return;
+    playing = false;
+    loop.stop();
+    draw();
+    UI.finish({
+      title: (timeUp ? "Zeit abgelaufen – " : "Spiel vorbei – ") + points + " Punkte",
+      text: hits + (hits === 1 ? " Treffer" : " Treffer") + " in " + k + (k === 1 ? " Aufgabe" : " Aufgaben") + ". Deine Ergebniszeile:",
+      fields: [levelText(strength), limitText(limit), points + " Punkte", "Aufgabe " + k],
+      delay: 800,
+    });
+  }
+})();

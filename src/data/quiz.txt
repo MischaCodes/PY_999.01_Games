@@ -1,0 +1,81 @@
+# Quizfragen – eingebauter Standardsatz für quiz.html
+#
+# Eine Zeile je Frage:  Frage | richtige Antwort | falsche Antwort | falsche Antwort | falsche Antwort
+#   Die richtige Antwort steht immer an zweiter Stelle; 1 bis 4 falsche Antworten.
+#   Die Reihenfolge der Antworten wird im Spiel gemischt.
+# Zeilen mit # am Anfang und Leerzeilen werden übergangen.
+# Gespielt über das Codewort: 3. Ziffer 0 = Fragen von hier, die Ziffern danach = Anzahl
+# (siehe <spiel>.txt im Ordner des Genres).
+# Nach Änderungen neu bauen:  python3 build.py quiz
+
+# --- Erde und Länder ---
+Wie heißt die Hauptstadt von Kanada? | Ottawa | Toronto | Vancouver | Montreal
+Wie heißt die Hauptstadt von Australien? | Canberra | Sydney | Melbourne | Brisbane
+In welchem Land liegt Machu Picchu? | Peru | Bolivien | Chile | Mexiko
+Welcher Ozean ist der größte? | Pazifik | Atlantik | Indischer Ozean | Arktischer Ozean
+Welcher Kontinent ist der größte? | Asien | Afrika | Nordamerika | Europa
+Welches Land hat die meisten Einwohner? | Indien | China | USA | Indonesien
+Welcher ist der längste Fluss Europas? | Wolga | Donau | Rhein | Dnepr
+Welches Land hat die Form eines Stiefels? | Italien | Griechenland | Portugal | Kroatien
+Welche Stadt ist für ihren schiefen Turm bekannt? | Pisa | Florenz | Venedig | Bologna
+Welcher Fluss fließt durch Wien? | Donau | Rhein | Elbe | Inn
+Wie heißt die Währung Japans? | Yen | Yuan | Won | Rupie
+Welche Währung hat die Schweiz? | Franken | Euro | Krone | Schilling
+
+# --- Deutschland ---
+Welcher ist der höchste Berg Deutschlands? | Zugspitze | Watzmann | Feldberg | Brocken
+Welches ist das flächenmäßig kleinste Bundesland? | Bremen | Hamburg | Saarland | Berlin
+Welches ist das flächenmäßig größte Bundesland? | Bayern | Niedersachsen | Baden-Württemberg | Nordrhein-Westfalen
+Welches Bundesland hat die meisten Einwohner? | Nordrhein-Westfalen | Bayern | Baden-Württemberg | Niedersachsen
+In welcher Stadt steht das Brandenburger Tor? | Berlin | Potsdam | Hamburg | München
+In welcher Stadt findet das Oktoberfest statt? | München | Stuttgart | Nürnberg | Augsburg
+Welches Tier steht im Wappen Berlins? | Bär | Adler | Löwe | Pferd
+Welche Insel gehört zu Deutschland? | Rügen | Bornholm | Gotland | Texel
+Welcher Fluss ist auf deutschem Gebiet der längste? | Rhein | Elbe | Donau | Main
+Wer war der erste Bundeskanzler der Bundesrepublik? | Konrad Adenauer | Ludwig Erhard | Willy Brandt | Theodor Heuss
+In welchem Jahr fiel die Berliner Mauer? | 1989 | 1987 | 1990 | 1991
+In welchem Jahr kam der Euro als Bargeld in Umlauf? | 2002 | 1999 | 2000 | 2001
+
+# --- Natur und Körper ---
+Welches ist das größte heute lebende Tier? | Blauwal | Afrikanischer Elefant | Pottwal | Walhai
+Welches dieser Tiere ist ein Säugetier? | Delfin | Hai | Pinguin | Krokodil
+Wie viele Beine hat ein Insekt? | 6 | 8 | 4 | 10
+Welcher Vogel kann rückwärts fliegen? | Kolibri | Spatz | Schwalbe | Specht
+Welches Organ bildet Insulin? | Bauchspeicheldrüse | Leber | Niere | Milz
+Welches ist das größte Organ des Menschen? | Haut | Leber | Lunge | Darm
+Welches Gas nehmen Pflanzen für die Fotosynthese auf? | Kohlendioxid | Sauerstoff | Stickstoff | Helium
+Was ist der Hauptbestandteil der Luft? | Stickstoff | Sauerstoff | Kohlendioxid | Argon
+
+# --- Naturwissenschaft und Technik ---
+Welcher Planet ist der Sonne am nächsten? | Merkur | Venus | Mars | Erde
+Welcher Planet wird „der Rote Planet“ genannt? | Mars | Jupiter | Venus | Saturn
+Welches chemische Symbol hat Gold? | Au | Ag | Go | Gd
+Welches Element hat das Symbol O? | Sauerstoff | Gold | Osmium | Ozon
+Welches Metall ist bei Raumtemperatur flüssig? | Quecksilber | Blei | Zinn | Aluminium
+Was ist H₂O? | Wasser | Wasserstoffperoxid | Kochsalz | Sauerstoff
+In welcher Einheit misst man elektrische Spannung? | Volt | Ampere | Watt | Ohm
+Was misst ein Barometer? | Luftdruck | Temperatur | Luftfeuchtigkeit | Windstärke
+Wer entwickelte die Relativitätstheorie? | Albert Einstein | Isaac Newton | Max Planck | Niels Bohr
+Wie viele Bit hat ein Byte? | 8 | 4 | 16 | 10
+Wofür steht „WWW“? | World Wide Web | Wide World Web | World Web Wire | Web Wide World
+Wofür steht die Abkürzung „PDF“? | Portable Document Format | Printable Data File | Public Document Form | Portable Data Folder
+Wie viele Ecken hat ein Würfel? | 8 | 6 | 12 | 4
+Wie viele Grad hat ein rechter Winkel? | 90 | 180 | 45 | 360
+Wie viele Tage hat ein Schaltjahr? | 366 | 365 | 364 | 367
+
+# --- Kultur und Geschichte ---
+Wer malte die „Mona Lisa“? | Leonardo da Vinci | Michelangelo | Raffael | Rembrandt
+Welcher Maler schnitt sich einen Teil seines Ohrs ab? | Vincent van Gogh | Pablo Picasso | Claude Monet | Paul Gauguin
+Wer schrieb „Faust“? | Johann Wolfgang von Goethe | Friedrich Schiller | Heinrich Heine | Gotthold Ephraim Lessing
+Wer komponierte „Eine kleine Nachtmusik“? | Wolfgang Amadeus Mozart | Ludwig van Beethoven | Johann Sebastian Bach | Joseph Haydn
+Wer druckte in Europa als Erster mit beweglichen Lettern? | Johannes Gutenberg | Martin Luther | Albrecht Dürer | Johannes Kepler
+Welche Sprache hat die meisten Muttersprachler? | Chinesisch (Mandarin) | Englisch | Spanisch | Hindi
+Aus welchem Land stammt die Pizza Margherita? | Italien | Spanien | Griechenland | Frankreich
+Welche Farbe entsteht, wenn man blaue und gelbe Malfarbe mischt? | Grün | Lila | Orange | Braun
+
+# --- Sport und Spiel ---
+Wie viele Spieler einer Fußballmannschaft stehen auf dem Feld? | 11 | 10 | 9 | 12
+Wie viele Felder hat ein Schachbrett? | 64 | 32 | 81 | 100
+Wie viele Saiten hat eine klassische Gitarre? | 6 | 4 | 5 | 8
+Wie viele Saiten hat eine Geige? | 4 | 5 | 6 | 3
+Welches Instrument hat üblicherweise 88 Tasten? | Klavier | Akkordeon | Orgel | Cembalo

@@ -1,0 +1,216 @@
+@@title Paarsuche
+@@sub Ein Gedächtnisspiel.
+@@known Memory
+@@genre Gedächtnis
+@@css
+  /* Karten als Knöpfe; verdeckt: Text unsichtbar (transparent) auf Akzentfarbe.
+     .open = aufgedeckt, .done = gefundenes Paar (blass). .a = linke Seite eines Paares (fett).
+     .long/.xlong: kleinere Schrift für lange Wörter; .dense: 5 Spalten bei vielen Karten. */
+  .topic { text-align: center; font-weight: 700; margin: 0 0 10px; }
+  .board { display: grid; gap: 6px; max-width: 520px; margin: 0 auto; }
+  .card { aspect-ratio: 4 / 3; padding: 4px; border-radius: 10px; line-height: 1.15; hyphens: auto; overflow-wrap: break-word;
+    font-size: clamp(.68rem, 2.6vw, .92rem); font-weight: 500;
+    background: var(--accent); border-color: var(--accent); color: transparent; touch-action: manipulation; transition: background .15s; }
+  .card.a { font-weight: 700; }
+  .card.long { font-size: clamp(.6rem, 2.2vw, .8rem); }
+  .card.xlong { font-size: clamp(.54rem, 1.9vw, .7rem); }
+  .board.dense .card { padding: 2px; font-size: clamp(.56rem, 2.2vw, .85rem); }
+  .board.dense .card.long { font-size: clamp(.5rem, 1.9vw, .75rem); }
+  .board.dense .card.xlong { font-size: clamp(.46rem, 1.6vw, .65rem); }
+  .card.open, .card.done { background: var(--cell); border-color: var(--line); color: var(--ink); }
+  .card.done { opacity: .5; cursor: default; }
+  /* Aufwertung: Kartenrücken mit Muster, Umdrehen als 3D-Drehung */
+  .card { background: radial-gradient(circle at 30% 25%, rgba(255, 255, 255, .28), transparent 45%),
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, .08) 0 6px, transparent 6px 12px),
+    linear-gradient(135deg, var(--accent), var(--accent-2));
+    border-color: transparent; box-shadow: 0 3px 8px rgba(0, 0, 0, .18); transition: transform .3s, background .15s; }
+  .card.open { animation: uTurnCard .3s; background: linear-gradient(160deg, var(--panel), var(--cell)); }
+  .card.done { background: color-mix(in srgb, var(--ok) 14%, var(--panel)); border-color: var(--ok); opacity: .6; }
+  @keyframes uTurnCard { from { transform: rotateY(90deg); } to { transform: none; } }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Platzhalter, 3. Satz, ab 4. Anzahl Paare.
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in paarsuche.txt. -->
+{{limit:3}}
+{{set:Paare|8|paare_eigene.txt}}
+{{example:Kaf5fe0e110|Zeitlimit 5 Minuten, 10 eigene Paare (die 0 an 2. Stelle ist nur Platzhalter)}}
+@@rules
+        <li>Unter den Karten liegen Paare, die zusammengehören – z. B. ein Land und seine Hauptstadt. Das Thema steht über dem Spielfeld.</li>
+        <li>Decke je zwei Karten auf. Passen sie zusammen, bleiben sie offen, sonst werden sie wieder umgedreht.</li>
+        <li>Alle mit gleichem Codewort haben dieselbe Kartenanordnung.</li>
+        <li>Wer am schnellsten alle Paare findet, gewinnt; bei Gleichstand zählen weniger Versuche. Läuft die Zeit ab, zählen die gefundenen Paare.</li>
+@@game
+    <!-- Kopf mit Uhr, gefundenen Paaren und Versuchen; darunter Thema und Kartenraster (per JS erzeugt). -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Paare <b id="pairs">0</b> · Versuche <b id="tries">0</b></div>
+      </div>
+      <p class="topic" id="topic"></p>
+      <div class="board" id="board"></div>
+    </div>
+@@js
+{{include:wordsource.js}}
+
+/* ===== Paarsuche: Logik ===== */
+// Paare je Runde ohne Anzahl im Codewort; höchstens MAX_COUNT Paare (= 40 Karten).
+const DEFAULT_COUNT = 8, MAX_COUNT = 20;
+
+// Paardateien: je Zeile „Thema: A = B; C = D; …“; liefert [[Thema, A, B], …].
+function parsePairText(text) {
+  const out = [];
+  for (const line of text.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"))) {
+    const k = line.indexOf(":"), topic = k >= 0 ? line.slice(0, k).trim() : "Allgemein";
+    for (const p of (k >= 0 ? line.slice(k + 1) : line).split(";")) {
+      const [a, b] = p.split("=").map((x) => (x || "").trim());
+      if (a && b) out.push([topic, a, b]);
+    }
+  }
+  return out;
+}
+
+// Paarsätze aus src/data/ (beim Bauen eingebettet).
+const STD_PAIRS = parsePairText({{text:paare.txt}}), OWN_PAIRS = parsePairText({{text:paare_eigene.txt}});
+// Standardpaare nach Thema gruppiert: [{ name, pairs }, …] – gespielt wird immer ein Thema.
+const STD_THEMES = (() => {
+  const map = new Map();
+  for (const p of STD_PAIRS) { if (!map.has(p[0])) map.set(p[0], []); map.get(p[0]).push(p); }
+  return [...map].map(([name, pairs]) => ({ name, pairs }));
+})();
+
+// Standard: ein Thema mit genug Paaren; eigene: alle eigenen Paare zusammen.
+function pairSource(word) {
+  const maxStd = Math.min(MAX_COUNT, Math.max(...STD_THEMES.map((t) => t.pairs.length)));
+  const s = wordSource(word, maxStd, Math.min(MAX_COUNT, OWN_PAIRS.length), DEFAULT_COUNT, "Paare", "paare_eigene.txt");
+  if (typeof s === "string") return s;
+  return s.own ? { tag: contentTag(OWN_PAIRS), own: true, count: s.count } : { tag: "Standard", own: false, count: s.count };
+}
+
+// Runde erzeugen: Thema wählen (Standard), Paare ziehen und alle Karten mischen.
+// Gleiches Codewort → gleiches Thema, gleiche Paare, gleiche Kartenlage für alle.
+function generate(word, src) {
+  const rnd = seeded("paarsuche", word, src.tag);
+  let topic, pool;
+  if (src.own) {
+    pool = OWN_PAIRS;
+    const topics = [...new Set(pool.map((p) => p[0]))];
+    topic = topics.length === 1 ? topics[0] : "Eigene Paare";
+  } else {
+    const fit = STD_THEMES.filter((t) => t.pairs.length >= src.count), t = fit[randInt(rnd, fit.length)];
+    topic = t.name; pool = t.pairs;
+  }
+  const pairs = shuffle(pool.slice(), rnd).slice(0, src.count);
+  // Karte: [Paarnummer, Seite (0 = A, 1 = B), Text]
+  const cards = shuffle(pairs.flatMap(([, a, b], i) => [[i, 0, a], [i, 1, b]]), rnd);
+  return { topic, pairs: pairs.length, list: pairs.map(([, a, b]) => [a, b]), cards, cols: cards.length <= 24 ? 4 : 5 };
+}
+
+/* Beschreibung für common.js. Ergebniszeile: <n> Paare <Satz> | Limit | gelöst/nicht gelöst | x/y Paare | n Versuche.
+   Rangliste: Gelöste zuerst (nach Zeit), Ungelöste nach gefundenen Paaren; dann weniger Versuche. */
+const GAME = {
+  id: "paarsuche",
+  parse(f) {
+    if (f.length !== 5) return null;
+    const set = /^(\d+) Paare (Standard|Datei [0-9A-Z]{4})$/.exec(f[0]), limit = parseLimit(f[1]), s = parseSolved(f[2]);
+    const pairs = parseRatio(f[3], "Paare"), tries = parseCount(f[4], "Versuche");
+    return set && limit !== null && s && pairs && tries !== null
+      ? { count: Number(set[1]), set: set[2], limit, ...s, pairs: pairs[0], total: pairs[1], tries } : null;
+  },
+  group: (r) => r.count + " Paare " + r.set + " · " + limitText(r.limit),
+  compare: (a, b) => (b.solved - a.solved) || (a.solved ? a.tenths - b.tenths : b.pairs - a.pairs) || (a.tries - b.tries),
+  columns: ["Zeit", "Paare", "Versuche"],
+  cells: (r) => [r.solved ? fmtTenths(r.tenths) : "nicht gelöst", r.pairs + "/" + r.total, String(r.tries)],
+};
+
+/* ===== Paarsuche: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // cards: Karten-Knöpfe; open: gerade aufgedeckte Karten (höchstens 2); got: gefundene Paarnummern;
+  // tries: Versuche (je zwei aufgedeckte Karten); timer: automatisches Zudecken nach einem Fehlgriff.
+  let puz = null, cards = [], open = [], got = new Set(), found = 0, tries = 0, tag = "", clk = null, playing = false, timer = 0;
+
+  // Start: Satz aus dem Codewort, Karten erzeugen und auslegen, Uhr starten.
+  UI.start((p) => {
+    const src = pairSource(p.word);
+    if (typeof src === "string") return src;
+    tag = src.count + " Paare " + src.tag;
+    puz = generate(p.word, src);
+    open = []; got = new Set(); found = 0; tries = 0;
+    $("pairs").textContent = "0/" + puz.pairs; $("tries").textContent = "0";
+    $("meta").textContent = tag + " · " + limitText(p.limit);
+    $("topic").textContent = "Thema: " + puz.topic;
+    const b = $("board");
+    b.replaceChildren();
+    b.style.gridTemplateColumns = "repeat(" + puz.cols + ", minmax(0, 1fr))";
+    b.classList.toggle("dense", puz.cols > 4);
+    const [lim1, lim2] = puz.cols > 4 ? [7, 10] : [9, 13];
+    cards = puz.cards.map(([, side, text], i) => {
+      // lange Wörter kleiner setzen, damit sie nicht mitten im Wort umbrechen
+      const longest = Math.max(...text.split(/\s+/).map((w) => w.length));
+      const c = el("button", "card" + (side ? "" : " a") + (longest > lim2 ? " xlong" : longest > lim1 ? " long" : ""), text);
+      c.setAttribute("aria-label", "Karte " + (i + 1));
+      c.addEventListener("click", () => flip(i));
+      b.appendChild(c);
+      return c;
+    });
+    playing = true;
+    clk = UI.clock($("clock"), p.limit, () => end(false));
+  });
+
+  // Aufgedeckte Karten wieder umdrehen.
+  function closeOpen() {
+    clearTimeout(timer);
+    for (const j of open) { cards[j].classList.remove("open"); cards[j].setAttribute("aria-label", "Karte " + (j + 1)); }
+    open = [];
+  }
+
+  // Karte i aufdecken. Bei der zweiten Karte: gleiches Paar → bleibt offen, sonst nach 1,2 s zudecken.
+  function flip(i) {
+    const c = cards[i];
+    if (!playing || c.classList.contains("done")) return;
+    if (open.length === 2) closeOpen();   // nicht warten müssen: nächster Klick dreht die beiden zurück
+    if (open.includes(i)) return;
+    c.classList.add("open");
+    SFX.play("whoosh", 2.2);
+    c.setAttribute("aria-label", puz.cards[i][2]);
+    open.push(i);
+    if (open.length < 2) return;
+    $("tries").textContent = ++tries;
+    const [a, b] = open;
+    if (puz.cards[a][0] === puz.cards[b][0]) {
+      cards[a].classList.add("done"); cards[b].classList.add("done");
+      got.add(puz.cards[a][0]);
+      open = [];
+      SFX.play("coin", 1 + 0.05 * found);
+      $("pairs").textContent = ++found + "/" + puz.pairs;
+      if (found === puz.pairs) end(true);
+    } else {
+      timer = setTimeout(closeOpen, 1200);
+      SFX.play("drop", 0.8);
+    }
+  }
+
+  // Spielende: Tabelle aller Paare mit Markierung, welche gefunden wurden.
+  function end(solved) {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player;
+    const tbl = el("table", "sol"), head = el("tr");
+    for (const h of ["Karte", "gehört zu", "Gefunden"]) head.appendChild(el("th", "", h));
+    tbl.appendChild(el("thead")).appendChild(head);
+    const body = tbl.appendChild(el("tbody"));
+    puz.list.forEach(([a, b], i) => {
+      const tr = body.appendChild(el("tr"));
+      tr.appendChild(el("td", "", a));
+      tr.appendChild(el("td", "", b));
+      tr.appendChild(el("td", got.has(i) ? "ok" : "bad", got.has(i) ? "✓" : "–"));
+    });
+    UI.finish({
+      title: solved ? "Alle Paare in " + fmtTenths(t) + "!" : "Zeit abgelaufen",
+      ok: solved,
+      text: (solved ? "Mit " + tries + " Versuchen. " : found + " von " + puz.pairs + " Paaren gefunden. ") + "Deine Ergebniszeile:",
+      fields: [tag, limitText(p.limit), solvedText(solved, t), found + "/" + puz.pairs + " Paare", tries + " Versuche"],
+      extra: UI.solution("Lösung", "Thema: " + puz.topic, tbl),
+      delay: solved ? 900 : 400,
+    });
+  }
+})();

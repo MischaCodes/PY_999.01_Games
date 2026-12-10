@@ -1,0 +1,150 @@
+@@title Blitzbild
+@@sub Ein Merkspiel mit Symbolen.
+@@genre Gedächtnis
+@@css
+  /* Raster aus Feldern; beim Einprägen zeigen sie ihr Symbol, danach sind sie leer und antippbar.
+     .ok/.bad = nach dem Tipp richtig/falsch, .was = hier lag das gesuchte Symbol. */
+  .cells { display: grid; gap: 8px; width: min(100%, 400px); margin: 0 auto; }
+  .cells button { aspect-ratio: 1; padding: 0; border-radius: 12px; font-size: clamp(1.3rem, 7vw, 2.2rem); line-height: 1; touch-action: manipulation; }
+  .cells button.ok { background: var(--ok); border-color: var(--ok); color: var(--panel); opacity: 1; }
+  .cells button.bad { background: var(--bad); border-color: var(--bad); color: var(--panel); opacity: 1; }
+  .cells button.was { border: 3px solid var(--ok); opacity: 1; }
+  .ask { text-align: center; font-size: 1.2rem; font-weight: 700; min-height: 1.8em; margin: 0 0 10px; }
+  .ask .sym { font-size: 1.6rem; vertical-align: -.15em; }
+  .bar { height: 6px; border-radius: 3px; background: var(--accent); margin: 0 auto 12px; width: 100%; transform-origin: left; }
+  /* Aufwertung: Felder mit Relief, Treffer leuchten, Zeitbalken als Verlauf */
+  .cells button { background: linear-gradient(160deg, var(--panel), var(--cell)); box-shadow: inset 0 2px 0 rgba(255, 255, 255, .5), inset 0 -3px 0 rgba(0, 0, 0, .08), 0 2px 5px rgba(0, 0, 0, .08); }
+  .cells button.ok { background: linear-gradient(135deg, var(--ok), color-mix(in srgb, var(--ok) 70%, var(--accent-2))); box-shadow: 0 0 16px color-mix(in srgb, var(--ok) 50%, transparent); animation: uPop .3s; }
+  .cells button.bad { background: linear-gradient(135deg, var(--bad), color-mix(in srgb, var(--bad) 70%, #000)); animation: uFlashBad .45s; }
+  .bar { background: linear-gradient(90deg, var(--accent), var(--accent-2)); box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 50%, transparent); }
+@@setup
+<!-- Ziffern im Codewort: 1. Platzhalter (kein Zeitlimit), 2. Spielstärke (Rastergröße, Symbole, Zeit zum Einprägen).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in blitzbild.txt. -->
+{{levels:3×3 · 3 Symbole · 4 s|4×4 · 4 Symbole · 4 s|4×4 · 5 Symbole · 3,5 s|5×5 · 6 Symbole · 3,5 s|5×5 · 8 Symbole · 3 s}}
+{{example:Kaf0fe2e|Stärke 2 (4×4 · 4 Symbole · 4 s) (die 0 vorne ist nur Platzhalter)}}
+@@rules
+        <li>Für ein paar Sekunden siehst du ein Raster mit <b>Symbolen</b>. Präg dir ein, wo welches liegt.</li>
+        <li>Dann verschwinden sie, und du wirst nach jedem Symbol gefragt: Tippe das Feld an, auf dem es lag.</li>
+        <li>Fünf Bilder nacheinander. Je richtig gefundenem Symbol 10 Punkte, dazu bis zu 5 für eine schnelle Antwort.</li>
+        <li>Wer die meisten Punkte hat, gewinnt; bei Gleichstand zählen mehr richtige Antworten. Ein Zeitlimit gibt es nicht.</li>
+@@game
+    <!-- Kopf mit Punkten und Bildnummer; darunter Frage, Zeitbalken beim Einprägen und das Raster. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta"><span id="meta"></span><br>Bild <b id="num">1</b> · richtig <b id="right">0</b></div>
+      </div>
+      <p class="ask" id="ask"></p>
+      <div class="bar" id="bar"></div>
+      <div class="cells" id="cells"></div>
+    </div>
+@@js
+/* ===== Blitzbild: Logik ===== */
+// Spielstärke → Rastergröße n, Zahl der Symbole k, Sekunden zum Einprägen.
+const LEVELS = { 1: { n: 3, k: 3, show: 4 }, 2: { n: 4, k: 4, show: 4 }, 3: { n: 4, k: 5, show: 3.5 }, 4: { n: 5, k: 6, show: 3.5 }, 5: { n: 5, k: 8, show: 3 } };
+const ROUNDS = 5, HIT_POINTS = 10, FAST_BONUS = 5, FAST_MS = 3000;
+const SYMBOLS = ["★", "●", "▲", "■", "◆", "♥", "☀", "☂", "♪", "✿", "☾", "⚑"];
+
+// Fünf Bilder: je Bild k verschiedene Symbole auf k zufälligen Feldern, dazu die Reihenfolge der Fragen.
+function generate(word, level) {
+  const { n, k } = LEVELS[level], rnd = seeded("blitzbild", word, level);
+  return Array.from({ length: ROUNDS }, () => {
+    const syms = shuffle(SYMBOLS.slice(), rnd).slice(0, k), cells = shuffle([...Array(n * n).keys()], rnd).slice(0, k);
+    const at = new Map(syms.map((s, i) => [s, cells[i]]));
+    return { at, order: shuffle(syms.slice(), rnd) };
+  });
+}
+
+const GAME = {
+  id: "blitzbild",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 3) return null;
+    const level = parseLevel(f[0]), points = parseCount(f[1], "Punkte"), ok = parseRatio(f[2], "richtig");
+    return level && points !== null && ok ? { level, points, right: ok[0], total: ok[1] } : null;
+  },
+  group: (r) => levelText(r.level),
+  compare: (a, b) => (b.points - a.points) || (b.right - a.right),
+  columns: ["Punkte", "Richtig"],
+  cells: (r) => [String(r.points), r.right + "/" + r.total],
+};
+
+/* ===== Blitzbild: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // rounds: Bilder; idx: aktuelles Bild; q: aktuelle Frage im Bild; askedAt: Zeitpunkt der Frage;
+  // phase: „show“ (Einprägen), „ask“ (Fragen), „wait“ (Rückmeldung).
+  let cfg = null, rounds = [], idx = 0, q = 0, points = 0, right = 0, total = 0, btns = [], phase = "wait", askedAt = 0, playing = false, timers = [];
+
+  UI.start((p) => {
+    timers.forEach(clearTimeout); timers = [];
+    cfg = LEVELS[p.level];
+    rounds = generate(p.word, p.level);
+    idx = 0; points = 0; right = 0; total = 0;
+    $("score").textContent = "0"; $("right").textContent = "0";
+    $("meta").textContent = levelText(p.level);
+    $("cells").style.gridTemplateColumns = "repeat(" + cfg.n + ", 1fr)";
+    btns = Array.from({ length: cfg.n * cfg.n }, (_, i) => { const b = el("button", ""); b.addEventListener("click", () => tap(i)); return b; });
+    $("cells").replaceChildren(...btns);
+    playing = true;
+    showRound();
+  });
+
+  // Bild zeigen; der Balken läuft in der Einprägezeit ab, dann beginnen die Fragen.
+  function showRound() {
+    const R = rounds[idx];
+    phase = "show"; q = 0;
+    $("num").textContent = idx + 1 + "/" + ROUNDS;
+    $("ask").textContent = "Einprägen!";
+    btns.forEach((b, i) => { b.className = ""; b.textContent = ""; b.disabled = true; });
+    for (const [s, i] of R.at) btns[i].textContent = s;
+    const bar = $("bar");
+    bar.style.transition = "none"; bar.style.transform = "scaleX(1)"; void bar.offsetWidth;
+    bar.style.transition = "transform " + cfg.show + "s linear"; bar.style.transform = "scaleX(0)";
+    timers.push(setTimeout(askNext, cfg.show * 1000));
+  }
+
+  // Nächste Frage: alle Felder leer und antippbar.
+  function askNext() {
+    if (!playing) return;
+    const R = rounds[idx];
+    phase = "ask";
+    btns.forEach((b) => { b.className = ""; b.textContent = ""; b.disabled = false; });
+    const a = $("ask");
+    a.replaceChildren(document.createTextNode("Wo war "), el("span", "sym", R.order[q]), document.createTextNode(" ?"));
+    askedAt = performance.now();
+  }
+
+  // Feld antippen: richtig → Punkte (plus Schnelligkeitsbonus), falsch → richtiges Feld zeigen.
+  function tap(i) {
+    if (!playing || phase !== "ask") return;
+    const R = rounds[idx], sym = R.order[q], goal = R.at.get(sym), ok = i === goal;
+    phase = "wait"; total++;
+    btns[i].classList.add(ok ? "ok" : "bad"); btns[i].textContent = ok ? sym : "";
+    SFX.play(ok ? "good" : "bad", ok ? 1 + 0.05 * q : 1);
+    if (!ok) { btns[goal].classList.add("was"); btns[goal].textContent = sym; }
+    if (ok) {
+      const fast = Math.max(0, 1 - (performance.now() - askedAt) / FAST_MS);
+      points += HIT_POINTS + Math.round(FAST_BONUS * fast); right++;
+      $("score").textContent = points; $("right").textContent = right;
+    }
+    timers.push(setTimeout(() => {
+      if (!playing) return;
+      if (++q < R.order.length) askNext();
+      else if (++idx < ROUNDS) showRound();
+      else end();
+    }, ok ? 500 : 1200));
+  }
+
+  // Spielende: Ergebnis zeigen.
+  function end() {
+    playing = false;
+    const p = UI.player;
+    UI.finish({
+      title: points + " Punkte!",
+      text: right + " von " + total + " Symbolen richtig gefunden. Deine Ergebniszeile:",
+      fields: [levelText(p.level), points + " Punkte", right + "/" + total + " richtig"],
+      delay: 400,
+    });
+  }
+})();

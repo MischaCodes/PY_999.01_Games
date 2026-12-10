@@ -1,0 +1,240 @@
+@@title Ziffernsumme
+@@sub Ein Summen-Rätsel.
+@@known Kakuro
+@@genre Logik
+@@css
+  /* Raster aus Feldern: dunkle Summenfelder (.clue) mit Summe nach rechts (oben rechts) und
+     nach unten (unten links), helle Eingabefelder. .bad = Reihe mit Fehler, .solved = gelöst. */
+  .grid { display: grid; gap: 2px; width: min(100%, 460px); margin: 0 auto; }
+  .grid > * { aspect-ratio: 1; min-width: 0; border-radius: 4px; }
+  .clue { position: relative; background: var(--ink); color: var(--panel); font: 700 clamp(.5rem, 2.2vw, .78rem)/1 ui-monospace, Consolas, monospace; }
+  .clue.empty { opacity: .82; }
+  .clue .r { position: absolute; right: 8%; top: 10%; }
+  .clue .d { position: absolute; left: 8%; bottom: 10%; }
+  .clue.split { background: linear-gradient(to top right, var(--ink) calc(50% - .5px), var(--muted) 50%, var(--ink) calc(50% + .5px)); }
+  .grid input { width: 100%; height: 100%; padding: 0; text-align: center; border: 1px solid var(--line); background: var(--cell); color: var(--ink);
+    font: 700 clamp(.8rem, 4vw, 1.3rem)/1 ui-monospace, Consolas, monospace; }
+  .grid input:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .grid input.bad { color: var(--bad); border-color: var(--bad); }
+  .grid.solved input { color: var(--ok); border-color: var(--ok); }
+  .grid div.sol { display: flex; align-items: center; justify-content: center; background: var(--cell); border: 1px solid var(--line);
+    font: 700 clamp(.7rem, 3vw, 1rem)/1 ui-monospace, Consolas, monospace; }
+  /* Aufwertung: Summenfelder mit Verlauf, Eingabefelder mit Fokusleuchten */
+  .clue { background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 35%, var(--ink)), var(--ink)); }
+  .grid input { transition: box-shadow .15s, border-color .15s; }
+  .grid input:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+  .grid.solved input { box-shadow: inset 0 0 8px color-mix(in srgb, var(--ok) 30%, transparent); }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 5 Min), 2. Spielstärke (Größe des Rasters).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in ziffernsumme.txt. -->
+{{levels:4×4 Felder|5×5 Felder|6×6 Felder|7×7 Felder|8×8 Felder}}
+{{limit:5}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (5×5 Felder)}}
+@@rules
+        <li>Trage in jedes helle Feld eine Ziffer von <b>1 bis 9</b> ein.</li>
+        <li>Die Zahl in einem dunklen Feld ist die Summe der hellen Felder rechts daneben (Zahl oben rechts)
+          bzw. darunter (Zahl unten links) – bis zum nächsten dunklen Feld oder zum Rand.</li>
+        <li>Innerhalb einer solchen Reihe darf keine Ziffer doppelt vorkommen. Reihen mit Fehler werden rot.</li>
+        <li>Jede richtige Lösung zählt. Wer am schnellsten fertig ist, gewinnt; sonst zählt, wie viele Summen stimmen.
+          Tastatur: Ziffern eintippen, Pfeiltasten wechseln das Feld.</li>
+@@game
+    <!-- Kopf mit Uhr und Zahl der stimmenden Summen; darunter das Raster (per JS erzeugt). -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Summen richtig: <b id="ok">0</b></div>
+      </div>
+      <div class="grid" id="grid"></div>
+    </div>
+@@js
+/* ===== Ziffernsumme: Logik ===== */
+/* Raster S×S; Zeile 0 und Spalte 0 sind immer dunkel (dort stehen die ersten Summen).
+   Helle Felder bilden waagrechte und senkrechte Reihen; jede Reihe ist 2 bis MAX_RUN Felder lang,
+   und jedes helle Feld gehört zu genau einer waagrechten und einer senkrechten Reihe. */
+const LEVELS = { 1: 5, 2: 6, 3: 7, 4: 8, 5: 9 };      // S (inklusive dunkler Randzeile/-spalte)
+const MAX_RUN = 5;
+
+// Reihen eines Rasters white[r][c] finden: { cells: [[r, c], …], clue: [r, c] (dunkles Feld davor), dir: "r" | "d" }.
+function runsOf(white, S) {
+  const runs = [];
+  for (const dir of ["r", "d"]) {
+    for (let a = 0; a < S; a++) {
+      let cur = null;
+      for (let b = 0; b <= S; b++) {
+        const [r, c] = dir === "r" ? [a, b] : [b, a];
+        if (b < S && white[r][c]) {
+          if (!cur) cur = { dir, cells: [], clue: dir === "r" ? [r, c - 1] : [r - 1, c] };
+          cur.cells.push([r, c]);
+        } else if (cur) { runs.push(cur); cur = null; }
+      }
+    }
+  }
+  return runs;
+}
+
+/* Rätsel erzeugen:
+   1. Raster zufällig mit dunklen Feldern sprenkeln.
+   2. Aufräumen, bis alles passt: helle Felder, deren waagrechte oder senkrechte Reihe nur 1 lang ist,
+      werden dunkel; zu lange Reihen bekommen in der Mitte ein dunkles Feld.
+   3. Ziffern per Backtracking so verteilen, dass sich in keiner Reihe eine Ziffer wiederholt.
+   4. Summen ausrechnen. Gleiches Codewort → gleiches Rätsel für alle. */
+function generate(word, level) {
+  const S = LEVELS[level], rnd = seeded("ziffernsumme", word, level);
+  for (;;) {
+    const white = Array.from({ length: S }, (_, r) => Array.from({ length: S }, (_, c) => r > 0 && c > 0 && rnd() > 0.2));
+    for (let changed = true; changed; ) {
+      changed = false;
+      for (const run of runsOf(white, S)) {
+        if (run.cells.length === 1) { const [r, c] = run.cells[0]; white[r][c] = false; changed = true; }
+        else if (run.cells.length > MAX_RUN) { const [r, c] = run.cells[Math.floor(run.cells.length / 2)]; white[r][c] = false; changed = true; }
+      }
+    }
+    const count = white.flat().filter(Boolean).length;
+    if (count < (S - 1) * (S - 1) * 0.5) continue;      // zu viele dunkle Felder: neu versuchen
+    const runs = runsOf(white, S), digits = fillDigits(white, S, runs, rnd);
+    if (!digits) continue;
+    for (const run of runs) run.sum = run.cells.reduce((s, [r, c]) => s + digits[r][c], 0);
+    return { S, white, runs, digits };
+  }
+}
+
+// Backtracking: Feld für Feld eine Ziffer, die in seiner waagrechten und senkrechten Reihe noch frei ist.
+// Gibt nach zu vielen Versuchen auf (null), dann wird ein neues Raster erzeugt.
+function fillDigits(white, S, runs, rnd) {
+  const cells = [], runOf = {};
+  for (const run of runs) for (const [r, c] of run.cells) (runOf[r + "," + c] ||= []).push(run);
+  for (let r = 0; r < S; r++) for (let c = 0; c < S; c++) if (white[r][c]) cells.push([r, c]);
+  const d = Array.from({ length: S }, () => new Array(S).fill(0));
+  let budget = 20000;
+  const go = (k) => {
+    if (k === cells.length) return true;
+    if (--budget < 0) return false;
+    const [r, c] = cells[k], used = new Set();
+    for (const run of runOf[r + "," + c]) for (const [rr, cc] of run.cells) used.add(d[rr][cc]);
+    for (const v of shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9], rnd)) {
+      if (used.has(v)) continue;
+      d[r][c] = v;
+      if (go(k + 1)) return true;
+    }
+    d[r][c] = 0;
+    return false;
+  };
+  return go(0) ? d : null;
+}
+
+// Stimmt eine Reihe? Alle Felder gefüllt, keine Ziffer doppelt, Summe passt.
+// Fehler: eine Ziffer doppelt, oder die Summe schon überschritten bzw. bei voller Reihe falsch.
+function runState(run, val) {
+  const v = run.cells.map(([r, c]) => val(r, c)), filled = v.filter((x) => x), sum = filled.reduce((a, b) => a + b, 0);
+  const dup = new Set(filled).size !== filled.length;
+  const bad = dup || sum > run.sum || (filled.length === v.length && sum !== run.sum);
+  return { ok: !bad && filled.length === v.length, bad };
+}
+
+const GAME = {
+  id: "ziffernsumme",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 4) return null;
+    const level = parseLevel(f[0]), limit = parseLimit(f[1]), s = parseSolved(f[2]), ok = parseRatio(f[3], "Summen richtig");
+    return level && limit !== null && s && ok ? { level, limit, ...s, right: ok[0], total: ok[1] } : null;
+  },
+  group: (r) => levelText(r.level) + " · " + limitText(r.limit),
+  compare: (a, b) => (b.solved - a.solved) || (a.solved ? a.tenths - b.tenths : b.right - a.right),
+  columns: ["Zeit", "Summen"],
+  cells: (r) => [r.solved ? fmtTenths(r.tenths) : "nicht gelöst", r.right + "/" + r.total],
+};
+
+/* ===== Ziffernsumme: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // puz: Rätsel; inputs: "r,c" → Eingabefeld; clk: Uhr.
+  let puz = null, inputs = new Map(), clk = null, playing = false;
+
+  // Raster ins Element box zeichnen; mit editable als Eingabefelder, sonst mit den Lösungsziffern.
+  function draw(box, editable) {
+    const { S, white, runs } = puz;
+    box.replaceChildren();
+    box.style.gridTemplateColumns = "repeat(" + S + ", 1fr)";
+    const sums = {};
+    for (const run of runs) (sums[run.clue.join(",")] ||= {})[run.dir] = run.sum;
+    const map = new Map();
+    for (let r = 0; r < S; r++) for (let c = 0; c < S; c++) {
+      if (white[r][c]) {
+        if (!editable) { box.appendChild(el("div", "sol", String(puz.digits[r][c]))); continue; }
+        const inp = el("input");
+        Object.assign(inp, { type: "text", inputMode: "numeric", maxLength: 2, autocomplete: "off" });
+        inp.setAttribute("aria-label", "Zeile " + r + ", Spalte " + c);
+        inp.addEventListener("input", () => { inp.value = inp.value.replace(/[^1-9]/g, "").slice(-1); check(); });
+        inp.addEventListener("keydown", (ev) => moveFocus(ev, r, c));
+        map.set(r + "," + c, inp);
+        box.appendChild(inp);
+      } else {
+        const s = sums[r + "," + c] || {}, d = el("div", "clue" + (s.r || s.d ? " split" : " empty"));
+        if (s.r) d.appendChild(el("span", "r", String(s.r)));
+        if (s.d) d.appendChild(el("span", "d", String(s.d)));
+        box.appendChild(d);
+      }
+    }
+    return map;
+  }
+
+  // Start: Rätsel erzeugen, Raster aufbauen, Uhr starten, erstes Feld anwählen.
+  UI.start((p) => {
+    puz = generate(p.word, p.level);
+    $("meta").textContent = levelText(p.level) + " · " + limitText(p.limit);
+    $("grid").classList.remove("solved");
+    inputs = draw($("grid"), true);
+    $("ok").textContent = "0/" + puz.runs.length;
+    playing = true;
+    clk = UI.clock($("clock"), p.limit, () => end(false));
+    inputs.values().next().value?.focus();
+  });
+
+  const val = (r, c) => Number(inputs.get(r + "," + c).value) || 0;
+  const okCount = () => puz.runs.filter((run) => runState(run, val).ok).length;
+
+  // Nach jeder Eingabe: Reihen mit Fehler rot markieren, Zähler aktualisieren, fertig wenn alle stimmen.
+  let badBefore = 0;
+  function check() {
+    if (!playing) return;
+    const bad = new Set();
+    for (const run of puz.runs) if (runState(run, val).bad) for (const [r, c] of run.cells) bad.add(r + "," + c);
+    for (const [k, inp] of inputs) inp.classList.toggle("bad", bad.has(k));
+    if (bad.size > badBefore) SFX.play("bad");   // neuer Widerspruch
+    badBefore = bad.size;
+    const ok = okCount();
+    $("ok").textContent = ok + "/" + puz.runs.length;
+    if (ok === puz.runs.length) end(true);
+  }
+
+  // Pfeiltasten: zum nächsten hellen Feld in Pfeilrichtung springen (dunkle werden übersprungen).
+  function moveFocus(ev, r, c) {
+    const d = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[ev.key];
+    if (!d) return;
+    ev.preventDefault();
+    for (let rr = r + d[0], cc = c + d[1]; rr >= 0 && rr < puz.S && cc >= 0 && cc < puz.S; rr += d[0], cc += d[1]) {
+      const inp = inputs.get(rr + "," + cc);
+      if (inp) { inp.focus(); inp.select(); return; }
+    }
+  }
+
+  // Spielende: Eingaben sperren; bei Zeitablauf eine mögliche Lösung zeigen.
+  function end(solved) {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player, ok = okCount();
+    for (const inp of inputs.values()) inp.readOnly = true;
+    if (solved) $("grid").classList.add("solved");
+    const sol = el("div", "grid");
+    draw(sol, false);
+    UI.finish({
+      title: solved ? "Alle Summen stimmen – " + fmtTenths(t) + "!" : "Zeit abgelaufen",
+      ok: solved,
+      text: (solved ? "" : ok + " von " + puz.runs.length + " Summen richtig. ") + "Deine Ergebniszeile:",
+      fields: [levelText(p.level), limitText(p.limit), solvedText(solved, t), ok + "/" + puz.runs.length + " Summen richtig"],
+      extra: solved ? null : UI.solution("Eine Lösung", "Es kann weitere richtige Lösungen geben.", sol),
+      delay: solved ? 1000 : 400,
+    });
+  }
+})();

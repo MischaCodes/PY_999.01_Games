@@ -1,0 +1,16 @@
+# Eigene Schätzfragen für schaetzen.html
+#
+# Gleiches Format wie schaetzfragen.txt:  Frage | Antwort | Spielraum
+#   Antwort:   Zahl; Komma für Nachkommastellen, Tausenderpunkte erlaubt (12.500 oder 3,5)
+#   Spielraum: optional; wer genau so weit danebenliegt, bekommt 0 Punkte
+#              (Standard: Betrag der Antwort, also 100 % daneben)
+# Zeilen mit # am Anfang und Leerzeilen werden übergangen.
+#
+# Gespielt werden sie über das Codewort: 3. Ziffer 1 = Fragen aus dieser Datei, 0 = aus schaetzfragen.txt;
+# die Ziffern danach = Anzahl (siehe <spiel>.txt im Ordner des Genres).
+# Nach Änderungen neu bauen:
+#   python3 build.py schaetzen
+#
+# Beispiele (zum Verwenden das # entfernen und die Zahlen anpassen):
+# Seit wie vielen Jahren gibt es unsere Abteilung? | 12 | 10
+# Wie viele Kilometer liegen zwischen unseren beiden Standorten? | 230 | 200

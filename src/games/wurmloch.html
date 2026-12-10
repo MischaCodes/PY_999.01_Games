@@ -1,0 +1,397 @@
+@@title Wurmlochflug
+@@sub Ein Weltraum-Tunnelflug.
+@@genre Weltraum
+@@css
+  /* Punkte blinken kurz in Warnfarbe, wenn es Punkte gibt (Klasse .up, siehe bump()). */
+  .score.up { color: var(--warn); }
+  .play { outline: none; }
+  /* Spielfeld als quadratisches Canvas, 400 × 400 Einheiten; der Tunnel liegt in der Mitte. */
+  canvas#cv { display: block; width: min(100%, 460px, 60vh); aspect-ratio: 1; margin: 0 auto;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--well); touch-action: none; }
+  /* Kurzes rotes Aufleuchten bei einem Treffer */
+  canvas#cv.hit { box-shadow: 0 0 0 4px var(--bad); }
+  /* Zeile unter dem Spielfeld: Schild, Abschnitt, Restzeit */
+  .stats { display: flex; justify-content: center; gap: 22px; margin-top: 10px; }
+  .stats .lbl { color: var(--muted); font-size: .8rem; margin: 0; text-align: center; }
+  .stats .val { font: 700 1.2rem/1.2 ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; text-align: center; }
+  .stats .val.low { color: var(--warn); }
+  /* Knöpfe fürs Handy: Steuerkreuz und Feuer, gedrückt halten = Taste halten */
+  .pad { display: grid; grid-template-columns: repeat(3, 60px) 84px; grid-template-areas: ". up . fire" "left down right fire";
+    gap: 8px; justify-content: center; margin-top: 12px; }
+  .pad button { padding: 12px 0; font-size: 1.1rem; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .pad [data-hold="up"] { grid-area: up; } .pad [data-hold="down"] { grid-area: down; }
+  .pad [data-hold="left"] { grid-area: left; } .pad [data-hold="right"] { grid-area: right; }
+  .pad [data-hold="fire"] { grid-area: fire; }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (Flugtempo, Dichte von Minen und Sperren).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in wurmloch.txt. -->
+{{levels:gemächlich · wenige Sperren|ruhig|flott|schnell · viele Sperren|sehr schnell · dichte Sperren}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (ruhig)}}
+@@rules
+        <li>Du fliegst durch ein <b>Wurmloch</b>. Dir kommen <b>Sonden</b> (gelb) entgegen – schieß sie ab: 100 Punkte, auf große Entfernung bis zu 150.</li>
+        <li><b>Minen</b> (rot, mit Stacheln) kannst du abschießen (50 Punkte) oder ihnen ausweichen.</li>
+        <li><b>Sperren</b> versperren einen Teil des Tunnels und lassen sich nicht abschießen – flieg auf die freie Seite.</li>
+        <li>Jeder Zusammenstoß kostet ein Schild; du hast drei. Nach jedem <b>Abschnitt</b> gibt es 200 × Abschnitt Bonus, und es geht schneller weiter.</li>
+        <li>Tastatur: Pfeiltasten oder <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> steuern, <kbd>Leertaste</kbd> schießen (gehalten = Dauerfeuer).
+          Maus oder Finger: aufs Spielfeld drücken und ziehen – das Schiff folgt und schießt dabei.</li>
+        <li>Das Spiel endet, wenn alle Schilde weg sind oder das Zeitlimit abgelaufen ist. Wer die meisten Punkte hat, gewinnt.</li>
+@@game
+    <!-- Kopf: Punkte links, Einstellungen rechts; darunter Spielfeld, Zähler und Knöpfe. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta" id="meta"></div>
+      </div>
+      <!-- tabindex: das Spielfeld kann den Fokus bekommen und empfängt so die Tasten -->
+      <div class="play" id="play" tabindex="0" aria-label="Spielfeld"><canvas id="cv"></canvas></div>
+      <div class="stats">
+        <div><p class="lbl">Schild</p><div class="val" id="lives">3</div></div>
+        <div><p class="lbl">Abschnitt</p><div class="val" id="wave">1</div></div>
+        <div id="timeBox"><p class="lbl">Restzeit</p><div class="val" id="time">0:00</div></div>
+      </div>
+      <!-- data-hold: welche Aktion der Knopf auslöst, solange er gedrückt ist -->
+      <div class="pad">
+        <button data-hold="up" aria-label="Nach oben">↑</button>
+        <button data-hold="left" aria-label="Nach links">←</button>
+        <button data-hold="down" aria-label="Nach unten">↓</button>
+        <button data-hold="right" aria-label="Nach rechts">→</button>
+        <button data-hold="fire" aria-label="Schießen">Feuer</button>
+      </div>
+    </div>
+@@js
+{{include:canvas.js}}
+
+/* ===== Wurmlochflug: Logik ===== */
+/* Räumliches Modell: Der Tunnel ist eine Röhre mit Radius 1 entlang der Tiefe z. Die Kamera sitzt
+   bei z = 0 und blickt in die Röhre; Dinge in der Tiefe z erscheinen um den Faktor 1/z kleiner
+   und näher an der Bildmitte (Zentralprojektion, siehe proj()). Das Schiff fliegt in der Ebene
+   SHIP_Z und bewegt sich nur quer (x, y innerhalb des Tunnels). Statt dass das Schiff vorwärts
+   fliegt, kommen alle Dinge mit dem Flugtempo auf die Kamera zu (z nimmt ab). */
+const VW = 400, CX = 200, CY = 200, F = 230;             // Spielfeld, Bildmitte, Brennweite der Projektion
+const SHIP_Z = 1.6, FAR = 28, RING_GAP = 1.5;              // Ebene des Schiffs, Sichtweite, Abstand der Tunnelringe
+const SHIP_MAX = 0.78, SHIP_SPEED = 1.8;                 // Schiff: größter Abstand zur Tunnelmitte, Quertempo
+const SHOT_SPEED = 45, SHOT_COOLDOWN = 0.22;             // eigene Schüsse fliegen in die Tiefe
+const HIT_R = 0.22, MINE_R = 0.3;                        // Trefferradius für Schüsse, Zusammenstoß mit Minen
+const SAFE_TIME = 1.2;                                   // Unverwundbarkeit nach einem Zusammenstoß (s)
+const TARGET_POINTS = 100, MINE_POINTS = 50, SECTION_BONUS = 200;
+// Spielstärke → Flugtempo (Tiefe je Sekunde), Sekunden zwischen zwei Dingen, Anteil der Sperren
+// und Minen, und wie weit eine Sperre in den Tunnel ragt (kleiner = mehr gesperrt).
+const LEVELS = { 1: { speed: 8, every: 1.15, wall: 0.2, mine: 0.15, open: 0.25 }, 2: { speed: 9.5, every: 1.0, wall: 0.25, mine: 0.2, open: 0.15 },
+                 3: { speed: 11, every: 0.9, wall: 0.3, mine: 0.25, open: 0.05 }, 4: { speed: 12.5, every: 0.8, wall: 0.35, mine: 0.3, open: -0.05 },
+                 5: { speed: 14, every: 0.7, wall: 0.4, mine: 0.35, open: -0.15 } };
+
+// Je Abschnitt 8 % schneller und dichter; Zahl der Dinge in einem Abschnitt.
+function sectionSpeed(s) { return 1 + 0.08 * (s - 1); }
+function sectionCount(s) { return 18 + 4 * s; }
+
+/* Eine Sperre ist eine gerade Wand quer durch den Tunnel: Sie belegt alle Punkte p mit
+   p · n > d, wobei n = (cos a, sin a) die Richtung der Wand ist. d < 0 heißt: mehr als die
+   Hälfte des Tunnels ist gesperrt. */
+function blocked(wall, x, y) { return x * Math.cos(wall.a) + y * Math.sin(wall.a) > wall.d; }
+
+const GAME = scoreGame("wurmloch", "Abschnitt");
+
+/* ===== Wurmlochflug: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  /* Zustand der laufenden Partie:
+     ship: { x, y } quer im Tunnel; target: Zielpunkt beim Ziehen (oder null); things: entgegenkommende
+     Dinge { kind: "target" | "mine" | "wall", x, y, z, pz (z im vorigen Bild), a, d, spin };
+     shots: { x, y, z, pz }; flown: zurückgelegte Tiefe (für die Bewegung der Ringe);
+     toSpawn/spawnIn/lastWall: Rest des Abschnitts, Sekunden bis zum nächsten Ding, Zeit seit der letzten Sperre;
+     safe: Rest der Unverwundbarkeit; mode/freeze wie in den anderen Weltraum-Spielen. */
+  let word = "", cfg = null, strength = 1, limit = 0, section = 1, rnd = null;
+  let ship = { x: 0, y: 0 }, target = null, things = [], shots = [], flown = 0, cool = 0;
+  let toSpawn = 0, spawnIn = 0, lastWall = 0, safe = 0, pops = [];
+  let points = 0, lives = 3, mode = "ready", freeze = 0, playing = false, timeUp = false, t = 0, scale = 1;
+  let timeLeft = null, colors = {};
+
+  const cv = $("cv"), ctx = cv.getContext("2d");
+  const held = heldKeys($("play"), { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down", " ": "fire",
+                                     a: "left", d: "right", w: "up", s: "down", A: "left", D: "right", W: "up", S: "down" });
+  holdButtons(".pad button", held);
+  const loop = gameLoop(step);
+
+  function readColors() {
+    colors = cssColors({ ink: "--ink", panel: "--panel", muted: "--muted", accent: "--accent", lamp: "--lamp",
+                         bad: "--bad", ok: "--ok", warn: "--warn", p5: "--p5" });
+  }
+
+  // Start: Einstellungen übernehmen, ersten Abschnitt vorbereiten, Schleife starten.
+  UI.start((p) => {
+    word = p.word; strength = p.level; limit = p.limit; cfg = LEVELS[strength];
+    section = 1; points = 0; lives = 3; timeUp = false; t = 0; flown = 0;
+    ship = { x: 0, y: 0 }; target = null;
+    $("meta").textContent = levelText(strength) + " · " + limitText(limit);
+    $("timeBox").hidden = !limit;
+    timeLeft = limitWatch(limit, $("time"));
+    readColors(); scale = fitCanvas(cv, VW);
+    newSection();
+    playing = true;
+    loop.start();
+    $("play").focus();
+  });
+
+  window.addEventListener("resize", () => { if (playing) { scale = fitCanvas(cv, VW); draw(); } });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); if (playing) draw(); });
+
+  // Neuer Abschnitt: eigene Zufallsquelle, Zahl der Dinge festlegen, kurze Pause mit Hinweis.
+  function newSection() {
+    rnd = seeded("wurmloch", word, strength, section);
+    things = []; shots = []; pops = [];
+    toSpawn = sectionCount(section); spawnIn = 0.8; lastWall = 9;
+    mode = "ready"; freeze = 1.4;
+  }
+
+  function addPoints(n) { points += n; bump($("score")); }
+
+  // Zentralprojektion: Punkt (x, y) in Tiefe z → Bildpunkt. Dazu eine sanfte Krümmung, die mit
+  // der Tiefe zunimmt und langsam pendelt – so wirkt der Tunnel kurvig. Sie gilt für alles
+  // gleich, die Spielregeln (Abstände im Tunnel) ändert sie nicht.
+  function proj(x, y, z) {
+    const bx = z * z * 0.0035 * Math.sin(t * 0.4), by = z * z * 0.0025 * Math.sin(t * 0.31 + 1);
+    return [CX + (F * (x + bx)) / z, CY + (F * (y + by)) / z];
+  }
+
+  // Ein Bild weiterrechnen und zeichnen; endet die Zeit, ist Schluss.
+  function step(dt) {
+    t += dt;
+    if (timeLeft()) { timeUp = true; return end(); }
+    update(dt);
+    if (playing) draw();
+  }
+
+  function update(dt) {
+    for (const p of pops) p.t -= dt;
+    pops = pops.filter((p) => p.t > 0);
+    const speed = cfg.speed * sectionSpeed(section);
+    flown += speed * dt * (mode === "play" ? 1 : 0.3);    // in Pausen gleitet der Tunnel langsam weiter
+    if (mode !== "play") { if ((freeze -= dt) <= 0) afterFreeze(); return; }
+    steer(dt);
+    spawn(dt);
+    for (const o of things) { o.pz = o.z; o.z -= speed * dt; o.spin += dt * 2; }
+    for (const s of shots) { s.pz = s.z; s.z += SHOT_SPEED * dt; }
+    shoot();
+    passShip();
+    things = things.filter((o) => o.z > 0.7);
+    shots = shots.filter((s) => s.z < FAR);
+    if (mode === "play" && !toSpawn && !things.length) {
+      addPoints(SECTION_BONUS * section);
+      mode = "clear"; freeze = 1.6;
+      SFX.play("level");
+    }
+  }
+
+  // Ende einer Pause: „ready“ → los; „clear“ → nächster Abschnitt; „dead“ → Spielende.
+  function afterFreeze() {
+    if (mode === "ready") mode = "play";
+    else if (mode === "clear") { section++; newSection(); }
+    else if (mode === "dead") end();
+  }
+
+  // Schiff quer steuern: Tasten/Knöpfe direkt, beim Ziehen auf den Finger zu; nie aus dem Tunnel.
+  // Geschossen wird mit der Feuer-Taste oder solange der Finger liegt.
+  function steer(dt) {
+    let dx = (held.has("right") ? 1 : 0) - (held.has("left") ? 1 : 0), dy = (held.has("down") ? 1 : 0) - (held.has("up") ? 1 : 0);
+    if (target && !dx && !dy) {
+      const ex = target[0] - ship.x, ey = target[1] - ship.y, len = Math.hypot(ex, ey);
+      if (len > 0.02) { const k = Math.min(1, len / (SHIP_SPEED * dt)); dx = (ex / len) * k; dy = (ey / len) * k; }
+    }
+    ship.x += dx * SHIP_SPEED * dt; ship.y += dy * SHIP_SPEED * dt;
+    const r = Math.hypot(ship.x, ship.y);
+    if (r > SHIP_MAX) { ship.x *= SHIP_MAX / r; ship.y *= SHIP_MAX / r; }
+    safe = Math.max(0, safe - dt);
+    cool -= dt;
+    if ((held.has("fire") || target) && cool <= 0) { shots.push({ x: ship.x, y: ship.y, z: SHIP_Z, pz: SHIP_Z }); cool = SHOT_COOLDOWN; SFX.play("shoot", 1.6); }
+  }
+
+  /* Nächstes Ding in der Ferne erscheinen lassen. Sperren nicht zu dicht hintereinander
+     (mindestens 0,9 s Abstand), sonst wird es eine Sonde. Sonden und Minen liegen zufällig im Tunnel. */
+  function spawn(dt) {
+    lastWall += dt;
+    if (!toSpawn || (spawnIn -= dt) > 0) return;
+    spawnIn = cfg.every / sectionSpeed(section) * (0.7 + rnd() * 0.6);
+    toSpawn--;
+    const x = rnd();
+    let kind = x < cfg.wall ? "wall" : x < cfg.wall + cfg.mine ? "mine" : "target";
+    if (kind === "wall" && lastWall < 0.9) kind = "target";
+    const ang = rnd() * 2 * Math.PI, rad = Math.sqrt(rnd()) * 0.7;
+    const o = { kind, x: Math.cos(ang) * rad, y: Math.sin(ang) * rad, z: FAR, pz: FAR, a: rnd() * 2 * Math.PI, d: cfg.open + (rnd() - 0.5) * 0.2, spin: 0 };
+    if (kind === "wall") lastWall = 0;
+    things.push(o);
+  }
+
+  // Treffer: Schuss und Ding sind in diesem Bild aneinander vorbei (Tiefen haben die Reihenfolge
+  // getauscht) und liegen quer nah genug beieinander. Sperren halten Schüsse nicht auf.
+  function shoot() {
+    shots = shots.filter((s) => {
+      const hit = things.find((o) => o.kind !== "wall" && (s.pz - o.pz) * (s.z - o.z) <= 0 && Math.hypot(s.x - o.x, s.y - o.y) < HIT_R);
+      if (!hit) return true;
+      things.splice(things.indexOf(hit), 1);
+      const n = hit.kind === "mine" ? MINE_POINTS : TARGET_POINTS + Math.round((50 * hit.z) / FAR);
+      addPoints(n);
+      pops.push({ x: hit.x, y: hit.y, z: hit.z, text: "+" + n, t: 0.7, kind: hit.kind });
+      SFX.play(hit.kind === "mine" ? "hit" : "coin");
+      return false;
+    });
+  }
+
+  // Dinge, die gerade die Ebene des Schiffs passieren: Mine nah dran oder Schiff im gesperrten Teil → Zusammenstoß.
+  function passShip() {
+    for (const o of things) {
+      if (!(o.pz > SHIP_Z && o.z <= SHIP_Z) || safe > 0) continue;
+      const crash = o.kind === "mine" ? Math.hypot(o.x - ship.x, o.y - ship.y) < MINE_R : o.kind === "wall" && blocked(o, ship.x, ship.y);
+      if (!crash) continue;
+      lives--; safe = SAFE_TIME;
+      SFX.play("boom");
+      cv.classList.add("hit"); setTimeout(() => cv.classList.remove("hit"), 300);
+      if (o.kind === "mine") o.z = 0;                       // Mine ist verbraucht
+      if (!lives) { mode = "dead"; freeze = 1.6; return; }
+    }
+  }
+
+  // Zeichnen von hinten nach vorn: Tunnelringe und Längslinien, Dinge, Schüsse, Schiff, Texte, Zähler.
+  function draw() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    drawTunnel();
+    for (const o of [...things].sort((a, b) => b.z - a.z)) drawThing(o);
+    for (const s of shots) {
+      const [x, y] = proj(s.x, s.y, s.z), r = Math.max(1.2, 9 / s.z);
+      ctx.globalAlpha = 1 - s.z / FAR;
+      halo(ctx, x, y, r * 3, colors.ok, 0.8);
+      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(x, y, r * 0.7, 0, 2 * Math.PI); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.font = "800 15px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    for (const p of pops) {
+      const [x, y] = proj(p.x, p.y, p.z), col = p.kind === "mine" ? colors.bad : colors.lamp;
+      if (p.t > 0.45) halo(ctx, x, y, (0.7 - p.t) * 160, col, (p.t - 0.45) * 3);   // Lichtblitz beim Treffer
+      ctx.globalAlpha = Math.min(1, p.t * 2); ctx.fillStyle = col;
+      glow(ctx, col, 8);
+      ctx.fillText(p.text, x, y - (0.7 - p.t) * 30);
+      glow(ctx);
+    }
+    ctx.globalAlpha = 1;
+    if (safe <= 0 || Math.floor(t * 10) % 2) drawShip();
+    const msg = { ready: "Abschnitt " + section, clear: "Abschnitt geschafft!", dead: "Schild verbraucht" }[mode];
+    if (msg) drawBanner(ctx, msg, CX, CY - 120, 18, colors);
+    $("score").textContent = points;
+    $("lives").textContent = lives;
+    $("lives").classList.toggle("low", lives === 1);
+    $("wave").textContent = section;
+  }
+
+  // Tunnel: Ringe im Abstand RING_GAP, die mit dem Flug näher kommen (vorn kräftiger), dazu 8 Längslinien.
+  // Hinten leuchtet das Ende des Wurmlochs; die Ringe wechseln langsam zwischen zwei Farben.
+  function drawTunnel() {
+    const [ex, ey] = proj(0, 0, FAR);
+    halo(ctx, ex, ey, 90, colors.p5, 0.55);
+    halo(ctx, ex, ey, 30, "#ffffff", 0.7);
+    ctx.lineWidth = 1.5;
+    const off = flown % RING_GAP, zs = [];
+    for (let z = RING_GAP - off; z < FAR; z += RING_GAP) if (z > 0.9) zs.push(z);
+    for (const z of zs) {
+      const ring = Math.round((flown + z) / RING_GAP);
+      ctx.strokeStyle = ring % 2 ? colors.accent : colors.p5;
+      ctx.lineWidth = Math.min(4, 6 / z);
+      glow(ctx, ctx.strokeStyle, 8);
+      ctx.globalAlpha = 0.9 * (1 - z / FAR);
+      ctx.beginPath();
+      for (let i = 0; i <= 32; i++) { const a = (i / 32) * 2 * Math.PI, [x, y] = proj(Math.cos(a), Math.sin(a), z); ctx.lineTo(x, y); }
+      ctx.stroke();
+    }
+    glow(ctx);
+    ctx.strokeStyle = colors.accent; ctx.lineWidth = 1;
+    ctx.globalAlpha = 0.3;
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * 2 * Math.PI;
+      ctx.beginPath();
+      for (let z = 1; z <= FAR; z += 1) { const [x, y] = proj(Math.cos(a), Math.sin(a), z); ctx.lineTo(x, y); }
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Ein Ding in seiner Tiefe zeichnen; Größe ∝ 1/z, in der Ferne blasser.
+  function drawThing(o) {
+    ctx.globalAlpha = Math.min(1, 1.3 * (1 - o.z / FAR));
+    if (o.kind === "wall") {
+      // Gesperrter Teil der Kreisscheibe: Randpunkte mit p · n > d, abgeschlossen durch die Wandkante.
+      ctx.fillStyle = colors.p5; ctx.strokeStyle = colors.p5; ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i <= 64; i++) {
+        const a = (i / 64) * 2 * Math.PI, px = Math.cos(a), py = Math.sin(a);
+        if (blocked(o, px, py)) { const [x, y] = proj(px, py, o.z); ctx.lineTo(x, y); }
+      }
+      ctx.closePath();
+      const alpha = ctx.globalAlpha;
+      ctx.globalAlpha = alpha * 0.5; ctx.fill();
+      glow(ctx, colors.p5, 14);
+      ctx.globalAlpha = alpha; ctx.strokeStyle = shade(colors.p5, 0.4); ctx.stroke();
+      glow(ctx);
+    } else {
+      const [x, y] = proj(o.x, o.y, o.z), r = (F * 0.13) / o.z;
+      if (o.kind === "target") {
+        halo(ctx, x, y, r * 2.2, colors.lamp, 0.6);
+        const g = ctx.createLinearGradient(x - r, y - r, x + r, y + r);
+        g.addColorStop(0, "#fffbe0"); g.addColorStop(1, colors.lamp);
+        ctx.fillStyle = g;
+        polygon(ctx, x, y, r, 4, o.spin); ctx.fill();
+      } else {
+        halo(ctx, x, y, r * 1.8, colors.bad, 0.35 + 0.2 * Math.sin(t * 8));
+        ctx.strokeStyle = colors.bad; ctx.lineWidth = Math.max(1, r * 0.25);
+        orb(ctx, x, y, r * 0.7, colors.bad);
+        ctx.beginPath();
+        for (let k = 0; k < 8; k++) {                       // Stacheln
+          const a = o.spin + (k * Math.PI) / 4;
+          ctx.moveTo(x + Math.cos(a) * r * 0.7, y + Math.sin(a) * r * 0.7); ctx.lineTo(x + Math.cos(a) * r * 1.15, y + Math.sin(a) * r * 1.15);
+        }
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Schiff (von hinten gesehen) in der Ebene SHIP_Z, dazu das Zielkreuz in der Tiefe: dorthin fliegen die Schüsse.
+  function drawShip() {
+    const [x, y] = proj(ship.x, ship.y, SHIP_Z), [ax, ay] = proj(ship.x, ship.y, 9);
+    ctx.strokeStyle = colors.lamp; ctx.lineWidth = 1.5;
+    glow(ctx, colors.lamp, 6);
+    ctx.beginPath(); ctx.arc(ax, ay, 6, 0, 2 * Math.PI);
+    ctx.moveTo(ax - 10, ay); ctx.lineTo(ax - 3, ay); ctx.moveTo(ax + 3, ay); ctx.lineTo(ax + 10, ay); ctx.stroke();
+    glow(ctx);
+    halo(ctx, x, y + 4, 14 + 2 * Math.sin(t * 30), colors.accent, 0.9);   // Triebwerk
+    const g = ctx.createLinearGradient(x - 22, 0, x + 22, 0);
+    g.addColorStop(0, "#5a5f99"); g.addColorStop(0.5, "#f0f2ff"); g.addColorStop(1, "#5a5f99");
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.moveTo(x, y - 9); ctx.lineTo(x + 22, y + 8); ctx.lineTo(x, y + 3); ctx.lineTo(x - 22, y + 8); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.beginPath(); ctx.arc(x, y + 4, 2 + Math.sin(t * 30), 0, 2 * Math.PI); ctx.fill();
+    for (const dx of [-21, 21]) { ctx.fillStyle = dx < 0 ? colors.bad : colors.ok;   // Positionslichter
+      ctx.globalAlpha = Math.floor(t * 3) % 2 ? 1 : 0.3; ctx.beginPath(); ctx.arc(x + dx, y + 7.5, 1.6, 0, 2 * Math.PI); ctx.fill(); }
+    ctx.globalAlpha = 1;
+  }
+
+  // Maus/Finger: Zielpunkt = Bildpunkt zurückgerechnet auf die Ebene des Schiffs.
+  const toTunnel = (ev) => { const [px, py] = pointerAt(cv, ev, VW); return [((px - CX) * SHIP_Z) / F, ((py - CY) * SHIP_Z) / F]; };
+  cv.addEventListener("pointerdown", (ev) => { if (!playing) return; ev.preventDefault(); $("play").focus(); target = toTunnel(ev); cv.setPointerCapture(ev.pointerId); });
+  cv.addEventListener("pointermove", (ev) => { if (target) target = toTunnel(ev); });
+  for (const tp of ["pointerup", "pointercancel"]) cv.addEventListener(tp, () => (target = null));
+
+  // Spielende: Schleife anhalten, Ergebnis zeigen.
+  function end() {
+    if (!playing) return;
+    playing = false;
+    loop.stop();
+    draw();
+    UI.finish({
+      title: (timeUp ? "Zeit abgelaufen – " : "Spiel vorbei – ") + points + " Punkte",
+      text: "Bis Abschnitt " + section + " gekommen. Deine Ergebniszeile:",
+      fields: [levelText(strength), limitText(limit), points + " Punkte", "Abschnitt " + section],
+      delay: 1200,
+    });
+  }
+})();

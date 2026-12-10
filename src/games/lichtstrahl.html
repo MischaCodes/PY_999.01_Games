@@ -1,0 +1,190 @@
+@@title Lichtstrahl
+@@sub Ein Spiegel-Rätsel.
+@@known Laser Maze
+@@genre Logik
+@@css
+  /* Spielfeld als SVG: Felder (rect.c), Spiegel (line.m, zum Antippen ein unsichtbares rect.hit darüber),
+     Ziele (circle.goal, .lit = vom Strahl getroffen), Lichtquelle (polygon.src) und der Strahl (polyline). */
+  svg.box { display: block; width: min(100%, 460px); height: auto; margin: 0 auto; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  svg.box rect.c { fill: var(--cell); stroke: var(--line); stroke-width: 1.5; }
+  svg.box rect.hit { fill: transparent; cursor: pointer; }
+  svg.box line.m { stroke: var(--ink); stroke-width: 6; stroke-linecap: round; pointer-events: none; }
+  svg.box circle.goal { fill: none; stroke: var(--muted); stroke-width: 3; }
+  svg.box circle.goal.lit { fill: var(--lamp); stroke: var(--lamp); }
+  svg.box polyline { fill: none; stroke: var(--lamp); stroke-width: 5; stroke-linejoin: round; stroke-linecap: round; opacity: .85; pointer-events: none; }
+  svg.box polygon.src { fill: var(--lamp); }
+  svg.box.solved polyline { stroke: var(--ok); }
+  /* Aufwertung: leuchtender Strahl, glänzende Spiegel, glühende Ziele */
+  svg.box rect.c { rx: 4px; }
+  svg.box polyline { stroke-width: 4; opacity: 1; filter: drop-shadow(0 0 4px var(--lamp)) drop-shadow(0 0 10px var(--lamp)); }
+  svg.box line.m { stroke: color-mix(in srgb, var(--accent) 60%, var(--ink)); filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .4)); }
+  svg.box circle.goal.lit { filter: drop-shadow(0 0 8px var(--lamp)); }
+  svg.box polygon.src { filter: drop-shadow(0 0 6px var(--lamp)); }
+  svg.box.solved polyline { filter: drop-shadow(0 0 4px var(--ok)) drop-shadow(0 0 10px var(--ok)); }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 4 Min), 2. Spielstärke (Feldgröße, Spiegel, Ziele).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in lichtstrahl.txt. -->
+{{levels:5×5 · 2 Ziele|6×6 · 3 Ziele|7×7 · 4 Ziele|8×8 · 5 Ziele|9×9 · 6 Ziele}}
+{{limit:4}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (6×6 · 3 Ziele)}}
+@@rules
+        <li>Links leuchtet eine <b>Lichtquelle</b> in das Feld. Der Strahl läuft geradeaus, bis er auf einen <b>Spiegel</b> trifft und dort abknickt.</li>
+        <li>Tippe einen Spiegel an, um ihn zu kippen (╱ ↔ ╲). Lenke den Strahl so, dass er <b>alle Ziele</b> (Kreise) trifft.</li>
+        <li>Nicht jeder Spiegel wird gebraucht. Jede richtige Lösung zählt.</li>
+        <li>Wer am schnellsten fertig ist, gewinnt; bei Gleichstand zählen weniger Drehungen.</li>
+@@game
+    <!-- Kopf mit Uhr, getroffenen Zielen und Drehungen; darunter das Spielfeld (SVG, per JS gezeichnet). -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Ziele: <b id="lit">0</b> · Drehungen: <b id="moves">0</b></div>
+      </div>
+      <svg class="box" id="box"></svg>
+    </div>
+@@js
+/* ===== Lichtstrahl: Logik ===== */
+/* Feld n×n, Felder zeilenweise nummeriert. mirrors: Map Feld → 0 (╱) oder 1 (╲).
+   Der Strahl tritt in Zeile src von links ein und läuft nach rechts. Richtungen als [dr, dc].
+   An ╱ wird aus rechts → oben, aus oben → rechts, aus links → unten, aus unten → links;
+   an ╲ entsprechend gespiegelt. Ein Strahl von außen kann sich nicht im Kreis drehen –
+   er verlässt das Feld immer wieder. */
+const LEVELS = { 1: { n: 5, m: 5, t: 2 }, 2: { n: 6, m: 7, t: 3 }, 3: { n: 7, m: 9, t: 4 }, 4: { n: 8, m: 12, t: 5 }, 5: { n: 9, m: 15, t: 6 } };
+
+function reflect([dr, dc], kind) { return kind === 0 ? [-dc, -dr] : [dc, dr]; }
+
+// Weg des Strahls: Liste der durchlaufenen Felder (Feldnummern), bis er das Feld verlässt.
+function trace(n, mirrors, src) {
+  let r = src, c = 0, d = [0, 1];
+  const path = [];
+  for (let guard = 0; guard < 4 * n * n && r >= 0 && r < n && c >= 0 && c < n; guard++) {
+    const i = r * n + c;
+    path.push(i);
+    if (mirrors.has(i)) d = reflect(d, mirrors.get(i));
+    r += d[0]; c += d[1];
+  }
+  return path;
+}
+
+/* Rätsel erzeugen: Spiegel zufällig setzen und den Strahl verfolgen; aus den spiegelfreien Feldern
+   seines Weges werden die Ziele gewählt (gleichmäßig verteilt). Dann alle Spiegel zufällig kippen –
+   so lange, bis nicht schon zufällig alle Ziele getroffen sind. */
+function generate(word, level) {
+  const { n, m, t } = LEVELS[level], rnd = seeded("lichtstrahl", word, level);
+  for (;;) {
+    const src = randInt(rnd, n), mirrors = new Map();
+    for (const i of shuffle([...Array(n * n).keys()].filter((i) => i !== src * n), rnd).slice(0, m)) mirrors.set(i, randInt(rnd, 2));
+    const path = trace(n, mirrors, src), free = [...new Set(path.filter((i) => !mirrors.has(i)))];
+    const turns = path.filter((i) => mirrors.has(i)).length;
+    if (free.length < t * 2 || turns < Math.min(m, t + 2)) continue;
+    const goals = new Set();
+    for (let k = 0; k < t; k++) goals.add(free[Math.floor(((k + 0.5) * free.length) / t)]);
+    const sol = new Map(mirrors), start = new Map(mirrors);
+    for (let tries = 0; tries < 50 && hits(n, start, src, goals) === goals.size; tries++) for (const i of start.keys()) if (rnd() < 0.5) start.set(i, 1 - start.get(i));
+    if (hits(n, start, src, goals) === goals.size) continue;
+    return { n, src, goals, sol, start };
+  }
+}
+
+// Wie viele Ziele der Strahl trifft.
+function hits(n, mirrors, src, goals) { const p = new Set(trace(n, mirrors, src)); return [...goals].filter((g) => p.has(g)).length; }
+
+const GAME = {
+  id: "lichtstrahl",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 4) return null;
+    const level = parseLevel(f[0]), limit = parseLimit(f[1]), s = parseSolved(f[2]), moves = parseCount(f[3], "Drehungen");
+    return level && limit !== null && s && moves !== null ? { level, limit, ...s, moves } : null;
+  },
+  group: (r) => levelText(r.level) + " · " + limitText(r.limit),
+  compare: (a, b) => (b.solved - a.solved) || (a.tenths - b.tenths) || (a.moves - b.moves),
+  columns: ["Zeit", "Drehungen"],
+  cells: (r) => [r.solved ? fmtTenths(r.tenths) : "nicht gelöst", String(r.moves)],
+};
+
+/* ===== Lichtstrahl: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  const SVGNS = "http://www.w3.org/2000/svg", CELL = 50, PAD = 30;   // PAD: Rand links für die Lichtquelle
+  // puz: Rätsel; mirrors: aktuelle Spiegelstellung; moves: Drehungen.
+  let puz = null, mirrors = new Map(), clk = null, moves = 0, playing = false;
+
+  const svgEl = (tag, attrs) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+  const center = (i) => [PAD + (i % puz.n) * CELL + CELL / 2, Math.floor(i / puz.n) * CELL + CELL / 2];
+
+  // Spielfeld mit Spiegelstellung mir zeichnen; liefert die Zahl getroffener Ziele.
+  function draw(svg, mir, interactive) {
+    const { n, src, goals } = puz;
+    svg.setAttribute("viewBox", "0 0 " + (PAD + n * CELL + 6) + " " + n * CELL);
+    svg.replaceChildren();
+    for (let i = 0; i < n * n; i++) svg.appendChild(svgEl("rect", { class: "c", x: PAD + (i % n) * CELL + 1, y: Math.floor(i / n) * CELL + 1, width: CELL - 2, height: CELL - 2, rx: 5 }));
+    // Strahl: von der Quelle bis zum Rand, an Spiegeln abknickend
+    const path = trace(n, mir, src), on = new Set(path), pts = [[PAD - 14, src * CELL + CELL / 2]];
+    for (const i of path) pts.push(center(i));
+    const last = path[path.length - 1];
+    let d = [0, 1];
+    for (const i of path) if (mir.has(i)) d = reflect(d, mir.get(i));
+    const [lx, ly] = center(last);
+    pts.push([lx + d[1] * CELL * 0.5, ly + d[0] * CELL * 0.5]);
+    for (const g of goals) svg.appendChild(svgEl("circle", { class: "goal" + (on.has(g) ? " lit" : ""), cx: center(g)[0], cy: center(g)[1], r: CELL * 0.22 }));
+    svg.appendChild(svgEl("polyline", { points: pts.map((p) => p.join(",")).join(" ") }));
+    for (const [i, kind] of mir) {
+      const [x, y] = center(i), k = CELL * 0.34;
+      svg.appendChild(svgEl("line", { class: "m", x1: x - k, y1: kind === 0 ? y + k : y - k, x2: x + k, y2: kind === 0 ? y - k : y + k }));
+      if (interactive) {
+        const hit = svg.appendChild(svgEl("rect", { class: "hit", x: x - CELL / 2, y: y - CELL / 2, width: CELL, height: CELL }));
+        hit.addEventListener("click", () => flip(i));
+      }
+    }
+    const sy = src * CELL + CELL / 2;
+    svg.appendChild(svgEl("polygon", { class: "src", points: [[4, sy - 11], [PAD - 6, sy], [4, sy + 11]].map((p) => p.join(",")).join(" ") }));
+    return [...goals].filter((g) => on.has(g)).length;
+  }
+
+  // Start: Rätsel erzeugen und zeichnen, Uhr starten.
+  UI.start((p) => {
+    puz = generate(p.word, p.level);
+    mirrors = new Map(puz.start); moves = 0;
+    $("moves").textContent = "0";
+    $("meta").textContent = levelText(p.level) + " · " + limitText(p.limit);
+    $("box").classList.remove("solved");
+    render();
+    playing = true;
+    clk = UI.clock($("clock"), p.limit, () => end(false));
+  });
+
+  let lastLit = 0;   // zuletzt beleuchtete Ziele (für den Ton bei einem neuen Treffer)
+  function render() {
+    const lit = lastLit = draw($("box"), mirrors, true);
+    $("lit").textContent = lit + "/" + puz.goals.size;
+    return lit;
+  }
+
+  // Spiegel kippen, Drehung zählen; gelöst, wenn alle Ziele getroffen sind.
+  function flip(i) {
+    if (!playing) return;
+    mirrors.set(i, 1 - mirrors.get(i));
+    $("moves").textContent = ++moves;
+    const before = lastLit, lit = render();
+    SFX.play(lit > before ? "good" : "tap", 1 + 0.1 * lit);
+    if (lit === puz.goals.size) end(true);
+  }
+
+  // Spielende: bei Zeitablauf eine mögliche Spiegelstellung zeigen.
+  function end(solved) {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player;
+    if (solved) $("box").classList.add("solved");
+    const sol = svgEl("svg", { class: "box solved" });
+    draw(sol, puz.sol, false);
+    UI.finish({
+      title: solved ? "Alle Ziele beleuchtet – " + fmtTenths(t) + "!" : "Zeit abgelaufen",
+      ok: solved,
+      text: (solved ? "Mit " + moves + " Drehungen. " : "Leider nicht alle Ziele getroffen. ") + "Deine Ergebniszeile:",
+      fields: [levelText(p.level), limitText(p.limit), solvedText(solved, t), moves + " Drehungen"],
+      extra: solved ? null : UI.solution("Eine Lösung", "Es kann weitere richtige Spiegelstellungen geben.", sol),
+      delay: solved ? 1000 : 400,
+    });
+  }
+})();

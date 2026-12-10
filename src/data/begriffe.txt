@@ -1,0 +1,237 @@
+# Begriffe – eingebauter Standardsatz für begriffe.html (auch Themen der Wortsuche)
+#
+# Eine Zeile je Thema:  Thema: Begriff, Begriff, …
+#   Ohne „Thema:“ gilt das Thema „Allgemein“. Ein Thema darf auf mehreren Zeilen stehen.
+#   Begriffe: Buchstaben (auch Ä Ö Ü ß), Leerzeichen und Bindestrich, höchstens 30 Zeichen.
+#   Groß-/Kleinschreibung egal, ß wird zu SS. Die Wortsuche nimmt nur Begriffe aus einem Wort.
+# Zeilen mit # am Anfang und Leerzeilen werden übergangen.
+# Gespielt über das Codewort: 3. Ziffer 0 = Begriffe von hier, die Ziffern danach = Anzahl
+# (siehe <spiel>.txt im Ordner des Genres).
+# Für die Wortsuche braucht ein Thema mindestens 12 Begriffe aus einem Wort, davon einige
+# mit höchstens 9 Buchstaben (kleinstes Raster); Themen mit weniger nimmt sie nur bei
+# niedrigerer Spielstärke (z. B. Bundesländer).
+# Nach Änderungen neu bauen:  python3 build.py begriffe wortsuche
+
+# ----- Arbeit -----
+Büroausstattung: Drucker, Tastatur, Bildschirm, Tacker, Locher, Notizblock, Schreibtisch, Kugelschreiber,
+Büroausstattung: Ordner, Stempel, Mappe, Textmarker, Radiergummi, Bürostuhl, Briefablage, Haftnotiz, Lineal, Schere
+
+Besprechung: Tagesordnung, Protokoll, Flipchart, Moderation, Agenda, Pause, Abstimmung, Beamer, Präsentation,
+Besprechung: Rückfrage, Teilnehmer, Kaffee, Zeitplan, Ergebnis, Beschluss, Pinnwand, Videokonferenz, Rednerliste
+
+Berufe: Bäcker, Lehrerin, Pilot, Gärtner, Ärztin, Tischler, Friseur, Polizist, Köchin, Schreiner,
+Berufe: Elektriker, Maler, Förster, Richterin, Apotheker, Imker, Bauer, Fotograf, Briefträger, Zahnarzt
+
+Werkzeug: Hammer, Zange, Säge, Bohrer, Feile, Meißel, Hobel, Schraubenzieher, Wasserwaage, Zollstock,
+Werkzeug: Spaten, Schaufel, Schraubstock, Pinsel, Kelle, Axt, Leiter, Akkuschrauber, Maßband, Schleifpapier
+
+# ----- Tiere -----
+Haustiere: Hund, Katze, Hamster, Kaninchen, Wellensittich, Goldfisch, Meerschweinchen, Papagei, Schildkröte,
+Haustiere: Kanarienvogel, Maus, Ratte, Frettchen, Chinchilla, Pony, Leguan, Axolotl, Rennmaus
+
+Bauernhof: Kuh, Schwein, Schaf, Ziege, Pferd, Huhn, Hahn, Gans, Ente, Esel, Truthahn, Kalb, Ferkel,
+Bauernhof: Lamm, Küken, Bulle, Fohlen, Hofhund, Scheune, Traktor, Misthaufen
+
+Waldtiere: Fuchs, Reh, Hirsch, Wildschwein, Dachs, Eichhörnchen, Igel, Specht, Uhu, Luchs, Wolf, Marder,
+Waldtiere: Hase, Wiesel, Siebenschläfer, Kauz, Waldmaus, Bär, Ameise, Hirschkäfer
+
+Meerestiere: Wal, Delfin, Hai, Rochen, Krake, Qualle, Seestern, Hummer, Krabbe, Robbe, Seepferdchen, Muschel,
+Meerestiere: Thunfisch, Hering, Seehund, Schwertfisch, Seeigel, Tintenfisch, Garnele, Walross
+
+Vögel: Amsel, Meise, Spatz, Rabe, Taube, Storch, Adler, Falke, Eule, Möwe, Schwan, Kranich, Reiher,
+Vögel: Kuckuck, Papagei, Pinguin, Flamingo, Rotkehlchen, Pelikan, Kolibri, Strauß, Fink
+
+Insekten: Biene, Wespe, Hummel, Ameise, Käfer, Libelle, Mücke, Fliege, Grille, Heuschrecke, Marienkäfer,
+Insekten: Schmetterling, Motte, Raupe, Glühwürmchen, Floh, Termite, Zikade, Maikäfer, Gottesanbeterin
+
+Savanne: Löwe, Elefant, Giraffe, Zebra, Nashorn, Nilpferd, Gepard, Leopard, Antilope, Gnu, Hyäne, Strauß,
+Savanne: Erdmännchen, Pavian, Büffel, Krokodil, Gazelle, Warzenschwein, Geier, Schakal
+
+# ----- Essen und Trinken -----
+Heimisches Obst: Apfel, Birne, Kirsche, Sauerkirsche, Pflaume, Zwetschge, Mirabelle, Quitte, Pfirsich, Aprikose,
+Heimisches Obst: Nektarine, Reneklode, Traube, Holunder, Hagebutte, Schlehe, Walnuss, Haselnuss, Rhabarber, Mispel
+
+Beeren: Erdbeere, Himbeere, Brombeere, Heidelbeere, Johannisbeere, Stachelbeere, Preiselbeere, Holunderbeere, Cranberry,
+Beeren: Maulbeere, Aronia, Goji, Wacholderbeere, Walderdbeere, Sanddorn, Jostabeere, Moltebeere, Vogelbeere
+
+Exotische Früchte: Banane, Ananas, Mango, Papaya, Kiwi, Kokosnuss, Litschi, Maracuja, Passionsfrucht, Granatapfel, Feige, Dattel,
+Exotische Früchte: Avocado, Guave, Physalis, Sternfrucht, Drachenfrucht, Kaki, Limette, Mandarine, Orange, Zitrone, Grapefruit, Pomelo
+
+Gemüse: Karotte, Gurke, Tomate, Paprika, Zwiebel, Lauch, Spinat, Brokkoli, Blumenkohl, Erbse, Bohne, Kürbis,
+Gemüse: Zucchini, Aubergine, Radieschen, Sellerie, Spargel, Rosenkohl, Kohlrabi, Mais, Rote Bete, Grünkohl
+
+Backwaren: Brezel, Brötchen, Croissant, Baguette, Laugenstange, Hefezopf, Krapfen, Stollen, Muffin,
+Backwaren: Vollkornbrot, Toast, Zwieback, Lebkuchen, Butterkeks, Windbeutel, Bienenstich, Streuselkuchen, Bagel
+
+Süßes: Schokolade, Gummibärchen, Lakritz, Bonbon, Praline, Marzipan, Eiscreme, Pudding, Waffel, Karamell,
+Süßes: Apfelstrudel, Käsekuchen, Tiramisu, Kaiserschmarrn, Zuckerwatte, Lolli, Nougat, Honig, Rote Grütze
+
+Gewürze: Pfeffer, Salz, Zimt, Paprika, Muskat, Kurkuma, Ingwer, Knoblauch, Oregano, Basilikum, Thymian,
+Gewürze: Rosmarin, Petersilie, Schnittlauch, Dill, Kümmel, Vanille, Nelke, Safran, Koriander, Lorbeer, Chili
+
+Getränke: Kaffee, Tee, Kakao, Saft, Limonade, Wasser, Milch, Apfelschorle, Smoothie, Eistee, Buttermilch,
+Getränke: Sprudel, Milchshake, Espresso, Cappuccino, Kräutertee, Orangensaft, Holundersaft, Glühwein, Bowle
+
+Deutsche Küche: Bratwurst, Sauerkraut, Spätzle, Knödel, Rouladen, Gulasch, Schnitzel, Kartoffelsalat,
+Deutsche Küche: Maultaschen, Leberkäse, Rotkohl, Eintopf, Brathähnchen, Currywurst, Labskaus, Reibekuchen,
+Deutsche Küche: Pfannkuchen, Frikadelle, Weißwurst, Sauerbraten, Flammkuchen
+
+Weltküche: Pizza, Sushi, Lasagne, Paella, Taco, Burrito, Curry, Falafel, Hummus, Risotto, Ramen, Gyros,
+Weltküche: Couscous, Ravioli, Burger, Tortilla, Moussaka, Gnocchi, Dumpling, Kebab, Nachos, Pho
+
+# ----- Zuhause -----
+Küche: Topf, Pfanne, Kochlöffel, Schneebesen, Sieb, Reibe, Nudelholz, Messer, Gabel, Löffel, Teller,
+Küche: Schüssel, Herd, Backofen, Kühlschrank, Toaster, Wasserkocher, Mixer, Spülmaschine, Kaffeemaschine, Schöpfkelle
+
+Möbel: Sofa, Sessel, Stuhl, Tisch, Bett, Schrank, Kommode, Regal, Hocker, Bank, Vitrine, Sekretär,
+Möbel: Nachttisch, Bücherregal, Kleiderschrank, Schaukelstuhl, Liegestuhl, Truhe, Garderobe, Hängematte
+
+Kleidung: Hose, Hemd, Bluse, Rock, Kleid, Pullover, Jacke, Mantel, Mütze, Schal, Handschuh, Socke,
+Kleidung: Gürtel, Krawatte, Strickjacke, Regenjacke, Badeanzug, Schlafanzug, Stiefel, Sandale, Turnschuh, Jeans
+
+Körper: Kopf, Nase, Mund, Ohr, Auge, Hand, Fuß, Knie, Ellbogen, Schulter, Bauch, Rücken, Finger, Zehe,
+Körper: Daumen, Stirn, Wange, Kinn, Hals, Herz, Lunge, Ferse, Augenbraue, Wimper
+
+Spiele: Schach, Dame, Memory, Puzzle, Domino, Würfel, Skat, Mikado, Kreisel, Murmel, Versteckspiel,
+Spiele: Mühle, Kartenspiel, Bilderrätsel, Seilspringen, Fangen, Topfschlagen, Stille Post, Sackhüpfen, Kniffel
+
+# ----- Technik und Verkehr -----
+Computer: Tastatur, Maus, Monitor, Prozessor, Festplatte, Arbeitsspeicher, Drucker, Scanner, Router, Kabel,
+Computer: Laptop, Tablet, Webcam, Passwort, Browser, Server, Software, Update, Datei, Ordner, Cloud, Akku
+
+Elektronik: Smartphone, Kopfhörer, Lautsprecher, Ladekabel, Mikrofon, Kamera, Fernseher, Radio, Sensor,
+Elektronik: Batterie, Stecker, Fernbedienung, Taschenlampe, Drohne, Roboter, Solarzelle, Taschenrechner, Wecker
+
+Haushaltsgeräte: Staubsauger, Waschmaschine, Trockner, Bügeleisen, Föhn, Mikrowelle, Toaster, Mixer,
+Haushaltsgeräte: Kühlschrank, Gefriertruhe, Herd, Spülmaschine, Wasserkocher, Kaffeemaschine, Ventilator,
+Haushaltsgeräte: Heizlüfter, Rasierer, Waage, Entsafter, Saugroboter
+
+Fahrzeuge: Auto, Bus, Zug, Fahrrad, Roller, Motorrad, Lastwagen, Traktor, Bagger, Kran, Taxi, Straßenbahn,
+Fahrzeuge: Wohnmobil, Krankenwagen, Feuerwehrauto, Hubschrauber, Flugzeug, Segelboot, Fähre, Kutsche, Tretroller, U-Bahn
+
+# ----- Sport -----
+Ballsport: Fußball, Handball, Basketball, Volleyball, Tennis, Tischtennis, Badminton, Golf, Hockey, Rugby,
+Ballsport: Baseball, Kegeln, Bowling, Squash, Billard, Wasserball, Faustball, Völkerball, Beachvolleyball, Minigolf
+
+Wintersport: Skifahren, Rodeln, Snowboard, Eishockey, Eisstockschießen, Biathlon, Langlauf, Skispringen,
+Wintersport: Eiskunstlauf, Bobfahren, Curling, Schlitten, Skistock, Pulverschnee, Skilift, Schneeschuh, Eisbahn
+
+Wassersport: Schwimmen, Tauchen, Segeln, Rudern, Surfen, Kanu, Kajak, Wasserski, Schnorcheln, Turmspringen,
+Wassersport: Rafting, Paddeln, Floß, Kitesurfen, Brustschwimmen, Kraulen, Rettungsring, Taucherbrille
+
+Leichtathletik: Sprint, Hürdenlauf, Staffellauf, Marathon, Hochsprung, Weitsprung, Dreisprung, Stabhochsprung, Kugelstoßen, Diskuswurf,
+Leichtathletik: Speerwurf, Hammerwurf, Zehnkampf, Siebenkampf, Gehen, Startblock, Stoppuhr, Ziellinie, Laufbahn, Hindernislauf
+
+Kampfsport: Judo, Karate, Boxen, Ringen, Fechten, Taekwondo, Kickboxen, Sumo, Aikido, Kung-Fu, Jiu-Jitsu,
+Kampfsport: Kendo, Capoeira, Gürtel, Matte, Sandsack, Boxhandschuh, Kampfrichter, Florett, Säbel, Degen
+
+Freizeitsport: Laufen, Joggen, Klettern, Bouldern, Radfahren, Reiten, Yoga, Pilates, Tanzen, Wandern,
+Freizeitsport: Inlineskaten, Skateboard, Bogenschießen, Gewichtheben, Turnen, Triathlon, Nordic Walking, Fitness, Trampolin, Frisbee
+
+# ----- Natur -----
+Bäume: Eiche, Buche, Birke, Linde, Ahorn, Kastanie, Tanne, Fichte, Kiefer, Lärche, Weide, Pappel, Esche,
+Bäume: Ulme, Erle, Eibe, Walnuss, Apfelbaum, Kirschbaum, Palme, Mammutbaum, Trauerweide
+
+Blumen: Rose, Tulpe, Nelke, Lilie, Sonnenblume, Gänseblümchen, Löwenzahn, Veilchen, Krokus, Narzisse,
+Blumen: Orchidee, Lavendel, Mohn, Kornblume, Dahlie, Aster, Flieder, Hyazinthe, Schneeglöckchen, Vergissmeinnicht
+
+Wetter: Regen, Schnee, Hagel, Nebel, Gewitter, Blitz, Donner, Sturm, Wind, Wolke, Sonnenschein, Frost,
+Wetter: Glatteis, Regenbogen, Nieselregen, Orkan, Tornado, Hitzewelle, Tau, Raureif, Schneeflocke, Wetterbericht
+
+Landschaft: Berg, Tal, Fluss, See, Meer, Insel, Wüste, Moor, Wald, Wiese, Gletscher, Vulkan, Wasserfall,
+Landschaft: Schlucht, Höhle, Düne, Küste, Bucht, Hügel, Steppe, Sandstrand, Berggipfel, Klippe
+
+Weltraum: Sonne, Mond, Stern, Planet, Komet, Galaxie, Rakete, Astronaut, Satellit, Teleskop, Mars, Venus,
+Weltraum: Jupiter, Saturn, Meteorit, Asteroid, Milchstraße, Raumstation, Sternbild, Mondlandung, Polarlicht
+
+# ----- Reisen -----
+Gepäck: Koffer, Rucksack, Reisepass, Fahrkarte, Sonnenbrille, Sonnencreme, Zahnbürste, Handtuch, Kulturbeutel,
+Gepäck: Ladegerät, Reiseführer, Stadtplan, Badehose, Regenschirm, Kopfkissen, Schlafsack, Taschenmesser, Adapter
+
+Unterwegs: Flughafen, Bahnhof, Hotel, Zeltplatz, Jugendherberge, Fähre, Kreuzfahrt, Andenken, Postkarte,
+Unterwegs: Visum, Grenze, Gepäckband, Reisebüro, Rastplatz, Wanderkarte, Ferienwohnung, Ausflug, Sehenswürdigkeit
+
+Länder Europas: Frankreich, Spanien, Italien, Portugal, Polen, Schweden, Norwegen, Finnland, Dänemark, Irland, Österreich, Schweiz, Belgien, Ungarn,
+Länder Europas: Griechenland, Kroatien, Island, Niederlande, Tschechien, Rumänien, Bulgarien, Estland, Lettland, Litauen, Slowenien, Malta, Zypern, Luxemburg
+
+Länder der Welt: Japan, Kanada, Brasilien, Ägypten, Indien, China, Mexiko, Peru, Chile, Argentinien, Australien, Neuseeland,
+Länder der Welt: Kenia, Marokko, Vietnam, Thailand, Indonesien, Südafrika, Kolumbien, Mongolei, Nepal, Kuba, Jamaika, Madagaskar
+
+Hauptstädte Europas: Berlin, Paris, Rom, Madrid, Lissabon, London, Dublin, Wien, Prag, Warschau, Budapest, Athen, Oslo, Stockholm,
+Hauptstädte Europas: Helsinki, Kopenhagen, Amsterdam, Brüssel, Bern, Reykjavik, Tallinn, Riga, Vilnius, Bukarest, Sofia, Zagreb, Ljubljana, Valletta
+
+Hauptstädte der Welt: Tokio, Kairo, Ottawa, Canberra, Peking, Neu-Delhi, Washington, Moskau, Nairobi, Lima, Santiago, Havanna, Hanoi, Bangkok,
+Hauptstädte der Welt: Seoul, Ankara, Teheran, Bagdad, Mexiko-Stadt, Buenos Aires, Kathmandu, Manila, Jakarta, Rabat, Dakar, Wellington, Kingston
+
+# ----- Kultur -----
+Instrumente: Gitarre, Schlagzeug, Trompete, Geige, Klavier, Mundharmonika, Akkordeon, Saxofon, Harfe,
+Instrumente: Blockflöte, Querflöte, Klarinette, Posaune, Tuba, Cello, Kontrabass, Orgel, Triangel, Xylofon, Pauke
+
+Musik: Orchester, Chor, Konzert, Melodie, Notenblatt, Takt, Lied, Rhythmus, Dirigent, Bühne, Ballade,
+Musik: Oper, Musical, Jazz, Blues, Volksmusik, Schlager, Hymne, Refrain, Strophe, Kanon, Tonleiter
+
+Märchen: Hexe, Zauberer, Prinzessin, Drache, Riese, Zwerg, Fee, Ritter, Schloss, Krone, Zauberstab,
+Märchen: Lebkuchenhaus, Spinnrad, Turm, Frosch, Wolf, Kobold, Einhorn, Zaubertrank, Spiegel, Brunnen
+
+Farben: Rot, Blau, Gelb, Grün, Orange, Lila, Rosa, Braun, Schwarz, Weiß, Grau, Türkis, Beige, Gold,
+Farben: Silber, Violett, Magenta, Ocker, Bordeaux, Olivgrün, Himmelblau, Zitronengelb
+
+Feste: Geburtstag, Hochzeit, Weihnachten, Ostern, Silvester, Fasching, Erntedank, Taufe, Jubiläum,
+Feste: Sommerfest, Grillfest, Laternenumzug, Adventskranz, Feuerwerk, Torte, Luftballon, Geschenk, Girlande, Konfetti
+
+# ----- Alltag -----
+Schule: Tafel, Kreide, Heft, Füller, Bleistift, Lineal, Zirkel, Schulranzen, Pausenhof, Klassenzimmer, Zeugnis,
+Schule: Stundenplan, Hausaufgabe, Lehrer, Schüler, Klassenarbeit, Turnhalle, Mensa, Federmappe, Globus, Wandertag, Schulbus
+
+Garten: Gießkanne, Rasenmäher, Schubkarre, Gartenschlauch, Harke, Rechen, Hecke, Beet, Kompost, Gartenzwerg, Gewächshaus,
+Garten: Vogelhaus, Teich, Grill, Laube, Zaun, Rasen, Blumentopf, Samen, Unkraut, Regenwurm, Gartenschere
+
+Stadt: Rathaus, Marktplatz, Kirche, Ampel, Zebrastreifen, Bushaltestelle, Bibliothek, Museum, Kino, Theater, Park,
+Stadt: Brunnen, Brücke, Kreisverkehr, Fußgängerzone, Parkhaus, Bäckerei, Apotheke, Supermarkt, Post, Spielplatz, Rathausplatz
+
+Baustelle: Bagger, Kran, Betonmischer, Gerüst, Ziegel, Zement, Mörtel, Schutzhelm, Presslufthammer, Schubkarre, Bauzaun,
+Baustelle: Kies, Sand, Planierraupe, Bauarbeiter, Architekt, Bauplan, Fundament, Dachstuhl, Kipplaster, Maurer, Stahlträger
+
+Krankenhaus: Ärztin, Pfleger, Spritze, Pflaster, Verband, Gips, Rollstuhl, Krücke, Fieber, Thermometer, Stethoskop,
+Krankenhaus: Röntgenbild, Notaufnahme, Operation, Rezept, Tablette, Krankenwagen, Wartezimmer, Patient, Visite, Narkose, Infusion
+
+Gefühle: Freude, Glück, Trauer, Wut, Angst, Mut, Stolz, Neugier, Liebe, Ärger, Langeweile,
+Gefühle: Hoffnung, Sehnsucht, Eifersucht, Scham, Überraschung, Dankbarkeit, Vertrauen, Ekel, Zufriedenheit, Gelassenheit, Heimweh
+
+Hobbys: Lesen, Malen, Basteln, Stricken, Häkeln, Nähen, Kochen, Backen, Gärtnern, Angeln, Fotografieren,
+Hobbys: Wandern, Sammeln, Puzzeln, Töpfern, Singen, Modellbau, Zeichnen, Bloggen, Imkern, Gaming, Briefmarkensammeln
+
+# ----- Freizeit -----
+Zirkus: Clown, Akrobat, Jongleur, Zauberer, Manege, Trapez, Seiltänzer, Dompteur, Zirkuszelt, Popcorn, Zuckerwatte,
+Zirkus: Einrad, Feuerspucker, Messerwerfer, Pferd, Pudel, Direktor, Trommelwirbel, Applaus, Stelzen, Kanone, Hochseil
+
+Camping: Zelt, Schlafsack, Isomatte, Hering, Taschenlampe, Lagerfeuer, Gaskocher, Wohnwagen, Wohnmobil, Klappstuhl, Kühlbox,
+Camping: Mückenspray, Kompass, Feldflasche, Rucksack, Stockbrot, Zeltplatz, Hängematte, Luftmatratze, Waschhaus, Plane, Wanderschuh
+
+Strand: Sand, Muschel, Welle, Sandburg, Liegestuhl, Sonnenschirm, Strandkorb, Handtuch, Eimer, Schaufel, Möwe, Leuchtturm,
+Strand: Ebbe, Flut, Düne, Bikini, Badehose, Eisdiele, Rettungsschwimmer, Sonnencreme, Krabbe, Wattwurm, Seestern
+
+Film und Kino: Kino, Leinwand, Popcorn, Regisseur, Schauspieler, Drehbuch, Kamera, Filmpreis, Trailer, Komödie, Krimi,
+Film und Kino: Western, Zeichentrick, Dokumentarfilm, Abspann, Premiere, Untertitel, Filmmusik, Stuntman, Kulisse, Eintrittskarte, Sitzreihe
+
+# ----- Wissen -----
+Bauwerke: Burg, Schloss, Turm, Brücke, Dom, Kathedrale, Pyramide, Leuchtturm, Windmühle, Staudamm, Hochhaus,
+Bauwerke: Wolkenkratzer, Stadion, Tempel, Moschee, Synagoge, Aquädukt, Festung, Stadtmauer, Pagode, Iglu, Fachwerkhaus
+
+Deutsche Städte: München, Köln, Hamburg, Bremen, Dresden, Leipzig, Hannover, Stuttgart, Nürnberg, Düsseldorf, Frankfurt, Dortmund, Essen,
+Deutsche Städte: Bonn, Kiel, Rostock, Erfurt, Mainz, Freiburg, Heidelberg, Potsdam, Augsburg, Lübeck, Trier, Ulm, Regensburg
+
+Bundesländer: Bayern, Hessen, Sachsen, Thüringen, Brandenburg, Berlin, Hamburg, Bremen,
+Bundesländer: Saarland, Niedersachsen, Baden-Württemberg, Rheinland-Pfalz, Nordrhein-Westfalen, Sachsen-Anhalt, Schleswig-Holstein, Mecklenburg-Vorpommern
+
+Flüsse: Rhein, Donau, Elbe, Main, Mosel, Weser, Oder, Neckar, Ems, Isar, Saale, Spree,
+Flüsse: Havel, Inn, Lahn, Ruhr, Fulda, Werra, Nil, Amazonas, Themse, Seine, Wolga, Mississippi
+
+Edelsteine: Diamant, Rubin, Saphir, Smaragd, Opal, Topas, Amethyst, Bernstein, Perle, Jade, Achat,
+Edelsteine: Granat, Türkis, Bergkristall, Onyx, Lapislazuli, Aquamarin, Turmalin, Mondstein, Zirkon, Koralle, Malachit
+
+Chemische Elemente: Wasserstoff, Sauerstoff, Stickstoff, Kohlenstoff, Helium, Neon, Eisen, Kupfer, Gold, Silber, Zink, Zinn,
+Chemische Elemente: Blei, Aluminium, Uran, Calcium, Natrium, Kalium, Schwefel, Chlor, Jod, Quecksilber, Platin, Titan
+
+Geometrie: Kreis, Dreieck, Quadrat, Rechteck, Raute, Trapez, Fünfeck, Sechseck, Achteck, Würfel, Kugel, Kegel,
+Geometrie: Zylinder, Pyramide, Quader, Winkel, Gerade, Strecke, Radius, Durchmesser, Umfang, Fläche, Ellipse, Parallelogramm

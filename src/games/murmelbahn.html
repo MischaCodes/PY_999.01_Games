@@ -1,0 +1,274 @@
+@@title Murmelbahn
+@@sub Ein Kipp-Labyrinth mit Kugel.
+@@known Labyrinth
+@@genre Geschicklichkeit
+@@css
+  /* Punkte blinken kurz in Warnfarbe, wenn es Punkte gibt (Klasse .up, siehe bump()). */
+  .score.up { color: var(--warn); }
+  .play { outline: none; }
+  /* Spielfeld als Canvas, 400 × 500 Einheiten (4:5). */
+  canvas#cv { display: block; width: min(100%, 440px, calc(60vh * 4 / 5)); aspect-ratio: 4 / 5; margin: 0 auto;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--well); touch-action: none; }
+  .stats { display: flex; justify-content: center; gap: 22px; margin-top: 10px; }
+  .stats .lbl { color: var(--muted); font-size: .8rem; margin: 0; text-align: center; }
+  .stats .val { font: 700 1.2rem/1.2 ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; text-align: center; }
+  .stats .val.low { color: var(--warn); }
+  /* Steuerkreuz fürs Handy: ↑ oben, ← ↓ → darunter */
+  .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px auto 0; max-width: 300px; }
+  .pad button { padding: 14px 0; font-size: 1.2rem; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .pad button.up { grid-column: 2; } .pad button.up + button { grid-column: 1; }   /* ← ↓ → in die zweite Reihe */
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (Größe des Labyrinths, Zahl der Löcher).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in murmelbahn.txt. -->
+{{levels:4×5 Gänge · wenige Löcher|5×6 Gänge|5×6 Gänge · Löcher auch im Weg|6×7 Gänge · Löcher im Weg|6×8 Gänge · viele Löcher}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (5×6 Gänge)}}
+@@rules
+        <li>Kippe das Brett, damit die <b>Kugel</b> durch das Labyrinth zur <b>Zielfahne</b> rollt. Sie hat Schwung – rechtzeitig gegensteuern!</li>
+        <li>Fällt sie in ein <b>Loch</b>, kostet das eine Kugel, und sie startet die Bahn von vorn. Du hast drei Kugeln.</li>
+        <li>Je geschaffter Bahn 100 Punkte plus bis zu 100 für Schnelligkeit; danach kommt eine neue Bahn mit mehr Löchern.</li>
+        <li>Tastatur: Pfeiltasten (oder <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>). Am Handy: Steuerkreuz gedrückt halten oder auf dem Brett in die gewünschte Richtung ziehen.</li>
+        <li>Das Spiel endet, wenn alle Kugeln weg sind oder das Zeitlimit abgelaufen ist. Wer die meisten Punkte hat, gewinnt.</li>
+@@game
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta" id="meta"></div>
+      </div>
+      <!-- tabindex: das Spielfeld kann den Fokus bekommen und empfängt so die Tasten -->
+      <div class="play" id="play" tabindex="0" aria-label="Spielfeld"><canvas id="cv"></canvas></div>
+      <div class="stats">
+        <div><p class="lbl">Kugeln</p><div class="val" id="lives">3</div></div>
+        <div><p class="lbl">Bahn</p><div class="val" id="board">1</div></div>
+        <div id="timeBox"><p class="lbl">Restzeit</p><div class="val" id="time">0:00</div></div>
+      </div>
+      <div class="pad">
+        <button class="up" data-hold="up" aria-label="Nach oben kippen">↑</button>
+        <button data-hold="left" aria-label="Nach links kippen">←</button>
+        <button data-hold="down" aria-label="Nach unten kippen">↓</button>
+        <button data-hold="right" aria-label="Nach rechts kippen">→</button>
+      </div>
+    </div>
+@@js
+{{include:canvas.js}}
+
+/* ===== Murmelbahn: Logik ===== */
+/* Spielfeld VW × VH Einheiten. Das Labyrinth besteht aus cols × rows Zellen der Größe cell; Wände sind Strecken,
+   an denen die Kugel abprallt. Start ist die Zelle links oben, Ziel die am weitesten entfernte Zelle. */
+const VW = 400, VH = 500, WALL = 4;
+const TILT_ACC = 520, FRICTION = 0.9, MAX_V = 300, BOUNCE = 0.35, FALL_TIME = 0.7;
+const BOARD_POINTS = 100, FAST_POINTS = 100, FAST_SEC = 50;
+// Spielstärke → Zellen quer/hoch, Löcher in Sackgassen (am Anfang) und ob es Löcher am Rand des Weges gibt.
+const LEVELS = { 1: { cols: 4, rows: 5, dead: 1, side: 0 }, 2: { cols: 5, rows: 6, dead: 2, side: 0 }, 3: { cols: 5, rows: 6, dead: 2, side: 1 },
+                 4: { cols: 6, rows: 7, dead: 3, side: 2 }, 5: { cols: 6, rows: 8, dead: 4, side: 3 } };
+
+/* Bahn b aus dem Codewort: Labyrinth (Tiefensuche mit Zufall), Ziel, Wände als Strecken und Löcher.
+   Löcher liegen in Sackgassen abseits des Weges und ab Stärke 3 auch seitlich in geraden Wegstücken –
+   dort bleibt immer Platz zum Vorbeirollen. Mit jeder Bahn kommt ein Loch dazu. */
+function makeBoard(word, level, b) {
+  const { cols, rows, dead, side } = LEVELS[level], rnd = seeded("murmelbahn", word, level, b);
+  const cell = Math.min(VW / cols, VH / rows), ox = (VW - cols * cell) / 2, oy = (VH - rows * cell) / 2;
+  const N = cols * rows, link = Array.from({ length: N }, () => new Set()), seen = new Set([0]), stack = [0];
+  const nb = (i) => [[-1, 0], [1, 0], [0, -1], [0, 1]].map(([dx, dy]) => [(i % cols) + dx, Math.floor(i / cols) + dy])
+    .filter(([x, y]) => x >= 0 && x < cols && y >= 0 && y < rows).map(([x, y]) => y * cols + x);
+  while (stack.length) {
+    const c = stack[stack.length - 1], free = nb(c).filter((k) => !seen.has(k));
+    if (!free.length) { stack.pop(); continue; }
+    const k = free[randInt(rnd, free.length)];
+    link[c].add(k); link[k].add(c); seen.add(k); stack.push(k);
+  }
+  // Abstände vom Start; das Ziel ist die fernste Zelle, der Weg dorthin wird zurückverfolgt.
+  const dist = new Array(N).fill(-1), prev = new Array(N).fill(-1), q = [0];
+  dist[0] = 0;
+  while (q.length) { const c = q.shift(); for (const k of link[c]) if (dist[k] < 0) { dist[k] = dist[c] + 1; prev[k] = c; q.push(k); } }
+  const goal = dist.indexOf(Math.max(...dist)), path = new Set();
+  for (let c = goal; c >= 0; c = prev[c]) path.add(c);
+  const center = (i) => [ox + ((i % cols) + 0.5) * cell, oy + (Math.floor(i / cols) + 0.5) * cell];
+  // Wände: Rand plus jede fehlende Verbindung nach rechts und nach unten.
+  const walls = [[ox, oy, ox + cols * cell, oy], [ox, oy + rows * cell, ox + cols * cell, oy + rows * cell], [ox, oy, ox, oy + rows * cell], [ox + cols * cell, oy, ox + cols * cell, oy + rows * cell]];
+  for (let i = 0; i < N; i++) {
+    const x = ox + (i % cols) * cell, y = oy + Math.floor(i / cols) * cell;
+    if (i % cols < cols - 1 && !link[i].has(i + 1)) walls.push([x + cell, y, x + cell, y + cell]);
+    if (Math.floor(i / cols) < rows - 1 && !link[i].has(i + cols)) walls.push([x, y + cell, x + cell, y + cell]);
+  }
+  const holes = [];
+  const deadEnds = shuffle([...Array(N).keys()].filter((i) => i && !path.has(i) && link[i].size === 1), rnd);
+  for (const i of deadEnds.slice(0, dead + b)) { const [x, y] = center(i); holes.push({ x, y, r: cell * 0.24 }); }
+  if (side) {
+    // gerade Wegstücke (Nachbarn auf dem Weg liegen sich gegenüber): Loch seitlich versetzt
+    const straight = shuffle([...path].filter((i) => {
+      const [a, c] = [...link[i]];
+      return i && i !== goal && link[i].size === 2 && path.has(a) && path.has(c) && [2, 2 * cols].includes(Math.abs(a - c));
+    }), rnd);
+    for (const i of straight.slice(0, side + Math.floor(b / 2))) {
+      const [x, y] = center(i), [a] = [...link[i]], horiz = Math.abs(a - i) === 1, s = (rnd() < 0.5 ? -1 : 1) * cell * 0.24;
+      holes.push({ x: horiz ? x : x + s, y: horiz ? y + s : y, r: cell * 0.15 });
+    }
+  }
+  return { cell, start: center(0), goal: center(goal), walls, holes, ball: cell * 0.15 };
+}
+
+// Kugel (x, y, Radius r, Geschwindigkeit v) an der Strecke w abprallen lassen; true bei Berührung.
+function collide(p, r, w) {
+  const [x1, y1, x2, y2] = w, dx = x2 - x1, dy = y2 - y1;
+  const t = clamp(((p.x - x1) * dx + (p.y - y1) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+  const cx = x1 + t * dx, cy = y1 + t * dy, ex = p.x - cx, ey = p.y - cy, d = Math.hypot(ex, ey), lim = r + WALL / 2;
+  if (d >= lim || d === 0) return false;
+  const nx = ex / d, ny = ey / d, vn = p.vx * nx + p.vy * ny;
+  p.x = cx + nx * lim; p.y = cy + ny * lim;
+  if (vn < 0) { p.vx -= (1 + BOUNCE) * vn * nx; p.vy -= (1 + BOUNCE) * vn * ny; }
+  return true;
+}
+
+const GAME = scoreGame("murmelbahn", "Bahn");
+
+/* ===== Murmelbahn: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  // B: aktuelle Bahn; ball: { x, y, vx, vy }; fall: Fallanimation (0 … 1) bzw. -1; boardT: Zeit auf dieser Bahn;
+  // drag: Zeigerposition beim Ziehen; mode: „ready“ (kurze Pause), „play“ oder „done“ (Bahn geschafft).
+  let word = "", strength = 1, limit = 0, B = null, b = 0, ball = null, lives = 3, points = 0, fall = -1, boardT = 0, drag = null;
+  let mode = "ready", freeze = 0, playing = false, timeUp = false, t = 0, scale = 1, timeLeft = null, colors = {}, banner = "";
+
+  const cv = $("cv"), ctx = cv.getContext("2d"), sparkle = sparks();   // Funken (nur Bild)
+  const held = heldKeys($("play"), { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down",
+    a: "left", d: "right", w: "up", s: "down", A: "left", D: "right", W: "up", S: "down" });
+  holdButtons(".pad button", held);
+  const loop = gameLoop(step);
+
+  function readColors() {
+    colors = cssColors({ ink: "--ink", panel: "--panel", muted: "--muted", line: "--line", cell: "--cell", well: "--well", accent: "--accent", ok: "--ok", bad: "--bad" });
+  }
+
+  UI.start((p) => {
+    word = p.word; strength = p.level; limit = p.limit;
+    b = 0; lives = 3; points = 0; t = 0; timeUp = false;
+    $("meta").textContent = levelText(strength) + " · " + limitText(limit);
+    $("timeBox").hidden = !limit;
+    timeLeft = limitWatch(limit, $("time"));
+    readColors(); scale = fitCanvas(cv, VW);
+    newBoard();
+    playing = true;
+    loop.start();
+    $("play").focus();
+  });
+
+  window.addEventListener("resize", () => { if (playing) { scale = fitCanvas(cv, VW); draw(); } });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); if (playing) draw(); });
+
+  function newBoard() { B = makeBoard(word, strength, b); boardT = 0; resetBall(); banner = "Bahn " + (b + 1); }
+  function resetBall() { ball = { x: B.start[0], y: B.start[1], vx: 0, vy: 0 }; fall = -1; mode = "ready"; freeze = 1; }
+
+  function step(dt) {
+    t += dt;
+    if (timeLeft()) { timeUp = true; return end(); }
+    update(dt);
+    if (playing) draw();
+  }
+
+  function update(dt) {
+    sparkle.update(dt);
+    if (mode === "ready") { if ((freeze -= dt) <= 0) { mode = "play"; banner = ""; } return; }
+    if (mode === "done") { if ((freeze -= dt) <= 0) { b++; newBoard(); } return; }
+    if (fall >= 0) {
+      if ((fall += dt / FALL_TIME) >= 1) { if (!lives) return end(); resetBall(); banner = "Noch einmal"; }
+      return;
+    }
+    boardT += dt;
+    // Neigung aus Tasten/Knöpfen; beim Ziehen zeigt der Finger, wohin es bergab geht.
+    let tx = (held.has("right") ? 1 : 0) - (held.has("left") ? 1 : 0), ty = (held.has("down") ? 1 : 0) - (held.has("up") ? 1 : 0);
+    if (!tx && !ty && drag) {
+      const dx = drag[0] - ball.x, dy = drag[1] - ball.y, d = Math.hypot(dx, dy);
+      if (d > 6) { const k = Math.min(1, d / 70) / d; tx = dx * k; ty = dy * k; }
+    }
+    const f = Math.exp(-FRICTION * dt);
+    ball.vx = (ball.vx + tx * TILT_ACC * dt) * f; ball.vy = (ball.vy + ty * TILT_ACC * dt) * f;
+    const sp = Math.hypot(ball.vx, ball.vy);
+    if (sp > MAX_V) { ball.vx *= MAX_V / sp; ball.vy *= MAX_V / sp; }
+    // in kleinen Schritten bewegen, damit die Kugel nie durch eine Wand rutscht
+    const n = Math.max(1, Math.ceil((sp * dt) / (B.ball * 0.4)));
+    for (let k = 0; k < n; k++) {
+      ball.x += (ball.vx * dt) / n; ball.y += (ball.vy * dt) / n;
+      for (const w of B.walls) collide(ball, B.ball, w);
+    }
+    for (const h of B.holes) if (Math.hypot(h.x - ball.x, h.y - ball.y) < h.r - B.ball * 0.25) { lives--; fall = 0; ball.x = h.x; ball.y = h.y; banner = lives ? "Ins Loch gefallen!" : "Spiel vorbei"; SFX.play("drop", 0.6); SFX.play("bad"); return; }
+    if (Math.hypot(B.goal[0] - ball.x, B.goal[1] - ball.y) < B.cell * 0.3) {
+      const gain = BOARD_POINTS + Math.round(FAST_POINTS * Math.max(0, 1 - boardT / FAST_SEC));
+      points += gain; bump($("score"));
+      banner = "Geschafft! +" + gain; mode = "done"; freeze = 1.3;
+      sparkle.burst(B.goal[0], B.goal[1], colors.ok, 24, 130); sparkle.burst(B.goal[0], B.goal[1], "#ffd24a", 14, 90);
+      SFX.play("level");
+    }
+  }
+
+  // Zeichnen: Brett, Löcher, Ziel, Wände, Kugel (beim Fallen schrumpfend), Hinweistext, Zähler.
+  function draw() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    // Holzbrett mit Maserung
+    const wood = ctx.createLinearGradient(0, 0, VW, VH);
+    wood.addColorStop(0, "#e6c08a"); wood.addColorStop(1, "#c8955a");
+    ctx.fillStyle = wood; ctx.fillRect(0, 0, VW, VH);
+    ctx.strokeStyle = "rgba(120,70,30,.13)"; ctx.lineWidth = 1.5;
+    for (let y = 8; y < VH; y += 14) {
+      ctx.beginPath(); ctx.moveTo(0, y);
+      for (let x = 0; x <= VW; x += 20) ctx.lineTo(x, y + 3 * Math.sin(x / 45 + y));
+      ctx.stroke();
+    }
+    for (const h of B.holes) {   // Loch: dunkler Trichter mit Lichtkante
+      const g = ctx.createRadialGradient(h.x, h.y + h.r * 0.2, h.r * 0.1, h.x, h.y, h.r);
+      g.addColorStop(0, "#000"); g.addColorStop(0.75, "#24140a"); g.addColorStop(1, "#6a4020");
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(h.x, h.y, h.r, 0, 2 * Math.PI); ctx.fill();
+      ctx.strokeStyle = "rgba(255,230,190,.55)"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(h.x, h.y, h.r, 0.1 * Math.PI, 0.9 * Math.PI); ctx.stroke();
+    }
+    const [gx, gy] = B.goal, c = B.cell;   // Ziel: leuchtende Mulde mit Fähnchen
+    halo(ctx, gx, gy, c * 0.55, colors.ok, 0.5 + 0.2 * Math.sin(t * 4));
+    ctx.strokeStyle = colors.ok; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(gx, gy, c * 0.3, 0, 2 * Math.PI); ctx.stroke();
+    ctx.strokeStyle = "#5a3a20"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(gx - c * 0.08, gy + c * 0.2); ctx.lineTo(gx - c * 0.08, gy - c * 0.22); ctx.stroke();
+    ctx.fillStyle = colors.bad;
+    const wave = Math.sin(t * 6) * c * 0.03;
+    ctx.beginPath(); ctx.moveTo(gx - c * 0.08, gy - c * 0.22); ctx.lineTo(gx + c * 0.16, gy - c * 0.13 + wave); ctx.lineTo(gx - c * 0.08, gy - c * 0.04); ctx.fill();
+    ctx.strokeStyle = "rgba(90,50,20,.45)"; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.arc(B.start[0], B.start[1], c * 0.26, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
+    // Wände: erhabene Holzleisten mit Schatten und Lichtkante
+    ctx.lineCap = "round";
+    const walls = () => { ctx.beginPath(); for (const [x1, y1, x2, y2] of B.walls) { ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); } };
+    ctx.save(); ctx.translate(2, 3); ctx.strokeStyle = "rgba(60,30,10,.35)"; ctx.lineWidth = WALL + 1; walls(); ctx.stroke(); ctx.restore();
+    ctx.strokeStyle = "#7a4a24"; ctx.lineWidth = WALL; walls(); ctx.stroke();
+    ctx.save(); ctx.translate(-0.8, -0.8); ctx.strokeStyle = "rgba(255,220,170,.45)"; ctx.lineWidth = Math.max(1, WALL * 0.3); walls(); ctx.stroke(); ctx.restore();
+    sparkle.draw(ctx);
+    const r = B.ball * (fall >= 0 ? 1 - fall : 1);
+    if (r > 0) {   // Glasmurmel mit Schatten
+      ctx.fillStyle = "rgba(60,30,10,.3)";
+      ctx.beginPath(); ctx.ellipse(ball.x + r * 0.3, ball.y + r * 0.5, r * 0.95, r * 0.6, 0, 0, 2 * Math.PI); ctx.fill();
+      orb(ctx, ball.x, ball.y, r, colors.accent);
+      ctx.fillStyle = "rgba(255,255,255,.75)";
+      ctx.beginPath(); ctx.ellipse(ball.x - r * 0.35, ball.y - r * 0.4, r * 0.28, r * 0.16, -0.6, 0, 2 * Math.PI); ctx.fill();
+    }
+    if (banner) drawBanner(ctx, banner, VW / 2, VH / 2, 20, colors);
+    $("score").textContent = points;
+    $("lives").textContent = lives;
+    $("board").textContent = b + 1;
+  }
+
+  // Ziehen auf dem Brett: die Kugel rollt in Richtung Finger.
+  cv.addEventListener("pointerdown", (ev) => { if (!playing) return; ev.preventDefault(); $("play").focus(); drag = pointerAt(cv, ev, VW); cv.setPointerCapture(ev.pointerId); });
+  cv.addEventListener("pointermove", (ev) => { if (drag) drag = pointerAt(cv, ev, VW); });
+  for (const tp of ["pointerup", "pointercancel"]) cv.addEventListener(tp, () => (drag = null));
+
+  function end() {
+    if (!playing) return;
+    playing = false;
+    loop.stop();
+    draw();
+    UI.finish({
+      title: (timeUp ? "Zeit abgelaufen – " : "Spiel vorbei – ") + points + " Punkte",
+      text: b + (b === 1 ? " Bahn" : " Bahnen") + " geschafft. Deine Ergebniszeile:",
+      fields: [levelText(strength), limitText(limit), points + " Punkte", "Bahn " + (b + 1)],
+      delay: 800,
+    });
+  }
+})();

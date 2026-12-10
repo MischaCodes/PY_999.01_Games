@@ -1,0 +1,222 @@
+  /* =====================================================================
+     Gemeinsame Gestaltung aller Spiele (von build.py in jedes
+     Spiel kopiert; spielspezifisches CSS folgt danach und kann ergänzen).
+     Alle Farben sind Variablen auf :root, damit Hell- und Dunkelmodus
+     nur an einer Stelle festgelegt werden. Canvas-Spiele lesen diese
+     Variablen per getComputedStyle aus (cssColors in shared/canvas.js
+     liest sie am Abschnitt #game, damit dort überschriebene Farben gelten).
+     Jedes Genre hat eine eigene Hauptfarbe: <html data-genre="…">.
+     ===================================================================== */
+
+  /* Farben im Hellmodus:
+     --bg Seitenhintergrund, --panel Kästen, --ink Text, --muted Nebentext,
+     --line Rahmen, --cell Eingabe-/Feldhintergrund, --well Spielfläche,
+     --accent Hauptfarbe (Knöpfe, Markierungen), --accent-2 zweite Farbe für Verläufe,
+     --ok/--bad/--warn Rückmeldungen, --lamp Leuchtfarbe, --p1 … --p6 Farben für
+     Spielsteine/Figuren, --shadow/--shadow-lift Schatten von Kästen und Knöpfen. */
+  :root {
+    --bg: #eef1f7; --panel: #ffffff; --ink: #1c2130; --muted: #5d6578;
+    --line: #dbe0ea; --cell: #f7f8fc; --well: #e9edf5;
+    --accent: #2f6db5; --accent-2: #18a0c8; --accent-ink: #ffffff; --accent-soft: #dbe7f6;
+    --ok: #1a8a45; --bad: #c62a22; --warn: #b86200; --lamp: #f2b705;
+    --p1: #2f6db5; --p2: #d9601c; --p3: #1f8a45; --p4: #c99106; --p5: #8e44ad; --p6: #d0352b;
+    --shadow: 0 1px 2px rgba(20, 30, 60, .06), 0 6px 22px rgba(20, 30, 60, .08);
+    --shadow-lift: 0 2px 4px rgba(20, 30, 60, .10), 0 10px 26px rgba(20, 30, 60, .14);
+    --radius: 16px;
+  }
+  /* Hauptfarbe je Genre (Hellmodus); gilt für <html data-genre> und in der Übersicht je Abschnitt */
+  [data-genre="Logik"]            { --accent: #6a46d6; --accent-2: #b84fd6; --accent-soft: #e8e1fb; }
+  [data-genre="Wort"]             { --accent: #0d8582; --accent-2: #2f8fd0; --accent-soft: #d6f1ef; }
+  [data-genre="Wissen"]           { --accent: #2f6db5; --accent-2: #18a0c8; --accent-soft: #dbe7f6; }
+  [data-genre="Gedächtnis"]       { --accent: #c2306f; --accent-2: #e8693a; --accent-soft: #f9dfea; }
+  [data-genre="Reaktion"]         { --accent: #d2441a; --accent-2: #e8a000; --accent-soft: #fbe3d8; }
+  [data-genre="Geschicklichkeit"] { --accent: #1f8a4c; --accent-2: #13a3a0; --accent-soft: #d9f2e2; }
+  [data-genre="Weltraum"]         { --accent: #4b4fd6; --accent-2: #a94fd8; --accent-soft: #e2e3fb; }
+
+  /* Dieselben Variablen im Dunkelmodus (folgt der Einstellung des Systems). */
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #10131b; --panel: #191d28; --ink: #e9ecf3; --muted: #9aa2b4;
+      --line: #2e3445; --cell: #212634; --well: #141823;
+      --accent: #6aa8f0; --accent-2: #4fd0e8; --accent-ink: #0b0e16; --accent-soft: #22324c;
+      --ok: #5cd38a; --bad: #ff8278; --warn: #f0b050; --lamp: #ffd24a;
+      --p1: #6aa8f0; --p2: #f08e4f; --p3: #5cd38a; --p4: #f0c64a; --p5: #c088e8; --p6: #f47466;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 26px rgba(0, 0, 0, .35);
+      --shadow-lift: 0 2px 6px rgba(0, 0, 0, .4), 0 12px 30px rgba(0, 0, 0, .45);
+    }
+    [data-genre="Logik"]            { --accent: #a68cff; --accent-2: #e07cf0; --accent-soft: #2f2650; }
+    [data-genre="Wort"]             { --accent: #3fd2c8; --accent-2: #6ab4f8; --accent-soft: #163a3c; }
+    [data-genre="Wissen"]           { --accent: #6aa8f0; --accent-2: #4fd0e8; --accent-soft: #22324c; }
+    [data-genre="Gedächtnis"]       { --accent: #f47ab0; --accent-2: #ff9a6a; --accent-soft: #452338; }
+    [data-genre="Reaktion"]         { --accent: #ff8a5c; --accent-2: #ffc94a; --accent-soft: #48291e; }
+    [data-genre="Geschicklichkeit"] { --accent: #5cd38a; --accent-2: #4fd8d0; --accent-soft: #1c3a2a; }
+    [data-genre="Weltraum"]         { --accent: #8f92ff; --accent-2: #d08cff; --accent-soft: #272a52; }
+  }
+
+  /* Weltraum: das Spielfeld ist immer ein dunkles Cockpit mit Sternenhimmel (auch im Hellmodus).
+     Die Farben gelten nur im Abschnitt #game; die Canvas-Spiele lesen sie dort. */
+  :root[data-genre="Weltraum"] #game {
+    --panel: #0f1226; --ink: #e8eaff; --muted: #8d93c0; --line: #2a2f5a; --cell: #181c3a; --well: #070919;
+    --accent: #8f92ff; --accent-2: #d08cff; --accent-ink: #0b0d20; --accent-soft: #272a52;
+    --ok: #5cf0a0; --bad: #ff6f6f; --warn: #ffb347; --lamp: #ffe066;
+    --p1: #7aa8ff; --p2: #ff9a5c; --p3: #5cf0a0; --p4: #ffd84a; --p5: #d08cff; --p6: #ff6f6f;
+    color: var(--ink);
+  }
+  :root[data-genre="Weltraum"] #game .panel {
+    background: radial-gradient(120% 80% at 50% 0%, #1a1f48 0%, var(--panel) 60%);
+    border-color: var(--line); box-shadow: 0 10px 40px rgba(40, 30, 120, .35), inset 0 1px 0 rgba(255, 255, 255, .06);
+  }
+  :root[data-genre="Weltraum"] #game canvas {
+    background: radial-gradient(60% 45% at 25% 20%, rgba(90, 70, 220, .35), transparent 70%),
+                radial-gradient(55% 40% at 85% 75%, rgba(200, 60, 160, .25), transparent 70%),
+                radial-gradient(40% 30% at 60% 45%, rgba(40, 140, 220, .15), transparent 70%), #05061a !important;
+    border-color: #2a2f5a !important; box-shadow: 0 0 0 1px rgba(143, 146, 255, .15), 0 0 30px rgba(110, 90, 255, .2);
+  }
+  /* Geschicklichkeit: Spielfeld mit sanftem Himmelsverlauf statt einfarbiger Fläche */
+  :root[data-genre="Geschicklichkeit"] #game canvas {
+    background: radial-gradient(80% 50% at 50% 0%, color-mix(in srgb, var(--accent-2) 16%, transparent), transparent 70%),
+                linear-gradient(180deg, color-mix(in srgb, var(--accent) 7%, var(--cell)), var(--well));
+    border-color: color-mix(in srgb, var(--accent) 25%, var(--line)); border-radius: 12px;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25), 0 6px 20px color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  :root[data-genre="Weltraum"] #game canvas.hit { box-shadow: 0 0 0 4px var(--bad), 0 0 36px var(--bad); }
+
+  /* Grundlayout: eine schmale Spalte (max. 560 px), auf dem Handy mit 16 px Rand. */
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body {
+    margin: 0; min-height: 100vh; color: var(--ink);
+    background:
+      radial-gradient(900px 500px at 10% -10%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
+      radial-gradient(800px 500px at 110% 10%, color-mix(in srgb, var(--accent-2) 14%, transparent), transparent 70%),
+      var(--bg);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 560px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 {
+    font-size: 1.85rem; margin: 0 0 4px; letter-spacing: -.01em; font-weight: 800;
+    background: linear-gradient(100deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text;
+    color: transparent; width: fit-content;
+  }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  /* Genre als kleines Kennzeichen vor dem Untertitel (Logik, Wort, Wissen …) */
+  .genre { display: inline-block; font-size: .78rem; font-weight: 700; padding: 2px 10px; margin-right: 6px;
+    border-radius: 999px; background: linear-gradient(100deg, var(--accent), var(--accent-2)); color: var(--accent-ink);
+    vertical-align: 1px; letter-spacing: .02em; box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 35%, transparent); }
+  /* Kasten um Startformular, Spielfeld, Ergebnis und Prüfseite */
+  .panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 18px; margin-bottom: 16px; box-shadow: var(--shadow);
+  }
+  /* Abschnittswechsel sanft einblenden */
+  main > section:not([hidden]) { animation: uFadeUp .35s ease-out; }
+  @keyframes uFadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+  /* Formular: Beschriftungen, Eingabefelder, Hinweise */
+  label { display: block; font-weight: 600; margin: 12px 0 4px; }
+  label:first-child { margin-top: 0; }
+  input[type=text], input[type=number], textarea {
+    width: 100%; padding: 10px 12px; font: inherit; color: var(--ink);
+    background: var(--cell); border: 1px solid var(--line); border-radius: 10px;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  input[type=text]:focus, input[type=number]:focus, textarea:focus {
+    outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+  }
+  textarea { min-height: 140px; font-family: ui-monospace, Consolas, monospace; font-size: .85rem; }
+  .hint { color: var(--muted); font-size: .88rem; margin: 4px 0 0; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+
+  /* Knöpfe: normal, hervorgehoben (.primary), gesperrt und als Link (.linkish);
+     leicht angehoben beim Überfahren, eingedrückt beim Klicken. */
+  button {
+    font: inherit; font-weight: 600; padding: 10px 16px; border-radius: 10px; cursor: pointer;
+    border: 1px solid var(--line); color: var(--ink);
+    background: linear-gradient(180deg, var(--panel), var(--cell));
+    box-shadow: 0 1px 0 rgba(255, 255, 255, .5) inset, 0 1px 2px rgba(20, 30, 60, .08);
+    transition: transform .08s, box-shadow .15s, border-color .15s, filter .15s;
+  }
+  button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); transform: translateY(-1px);
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 18%, transparent); }
+  button:active:not(:disabled) { transform: translateY(1px) scale(.98); box-shadow: none; }
+  button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
+  button.primary {
+    background: linear-gradient(135deg, var(--accent), var(--accent-2)); border-color: transparent; color: var(--accent-ink);
+    box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 40%, transparent);
+  }
+  button.primary:hover:not(:disabled) { filter: brightness(1.08); box-shadow: 0 6px 20px color-mix(in srgb, var(--accent) 50%, transparent); }
+  button:disabled { opacity: .45; cursor: default; }
+  .linkish, .linkish:hover:not(:disabled) { background: none; border: none; padding: 0; color: var(--accent); font-weight: 500;
+    text-decoration: underline; box-shadow: none; transform: none; }
+  .err { color: var(--bad); font-size: .9rem; min-height: 1.3em; margin: 8px 0 0; }
+  #startBtn { padding: 12px 34px; font-size: 1.08rem; }
+
+  /* Ton an/aus (oben rechts, siehe SFX in common.js) */
+  .sound { position: fixed; top: 12px; right: 12px; z-index: 50; width: 42px; height: 42px; padding: 0;
+    border-radius: 50%; font-size: 1.15rem; line-height: 1; }
+
+  /* Auswahl der Spielstärke als nebeneinanderliegende Kacheln (falls ein Spiel sie anbietet) */
+  .levels { display: flex; gap: 8px; flex-wrap: wrap; }
+  .levels label {
+    flex: 1 1 0; min-width: 120px; margin: 0; font-weight: 500; cursor: pointer;
+    border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--cell);
+  }
+  .levels label:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .levels small { display: block; color: var(--muted); }
+
+  /* Kopfzeile über dem Spielfeld: links Uhr oder Punkte, rechts Einstellungen und Zähler */
+  .hud { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .clock, .score {
+    font: 800 1.7rem/1 ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums;
+    padding: 6px 12px; border-radius: 12px; min-width: 3.2em; text-align: center;
+    background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, var(--cell)), var(--cell));
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); color: var(--accent);
+    transition: color .15s, transform .15s;
+  }
+  .clock.low { color: var(--warn); border-color: var(--warn); animation: uPulse 1s ease-in-out infinite; }   /* letzte 15 Sekunden */
+  .score.up { transform: scale(1.12); }
+  @keyframes uPulse { 50% { transform: scale(1.06); box-shadow: 0 0 16px color-mix(in srgb, var(--warn) 45%, transparent); } }
+  .hud .meta { color: var(--muted); font-size: .9rem; text-align: right; }
+  .hud .meta b { color: var(--ink); font-variant-numeric: tabular-nums; }
+
+  /* Ergebnisbildschirm: Ergebniszeile zum Kopieren, Überschrift in Grün/Rot */
+  .result { font-family: ui-monospace, Consolas, monospace; background: var(--cell); border: 1px dashed var(--line); border-radius: 10px; padding: 12px; word-break: break-word; }
+  .big { font-size: 1.4rem; font-weight: 800; margin: 0 0 10px; }
+  #doneTitle { animation: uPop .5s cubic-bezier(.2, 1.6, .4, 1); }
+  #doneTitle.ok::before { content: "🏆 "; } #doneTitle.bad::before { content: "⏱ "; }
+  @keyframes uPop { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: none; } }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+
+  /* Konfetti beim Ergebnis (siehe celebrate() in common.js) */
+  .confetti { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 60; }
+  .confetti i { position: absolute; top: -20px; width: 9px; height: 14px; border-radius: 2px; animation: uFall linear forwards; }
+  @keyframes uFall { to { transform: translate(var(--dx), 110vh) rotate(var(--rot)); opacity: .9; } }
+
+  /* Kurzes Aufleuchten eines Elements bei richtig/falsch (Klassen .flash-ok/.flash-bad, siehe SFX.flash) */
+  .flash-ok { animation: uFlashOk .45s ease-out; }
+  .flash-bad { animation: uFlashBad .45s ease-out; }
+  @keyframes uFlashOk { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 70%, transparent); } 100% { box-shadow: 0 0 0 14px transparent; } }
+  @keyframes uFlashBad { 0%, 100% { transform: none; } 20% { transform: translateX(-6px); } 40% { transform: translateX(5px); }
+    60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+
+  /* Tabellen (Rangliste der Prüfseite, Lösungen) */
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: .92rem; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; }
+  td.num { font-variant-numeric: tabular-nums; }
+  ul.rules { margin: 8px 0 0; padding-left: 20px; }
+  ul.rules li { margin: 3px 0; }
+  ul.rules li::marker { color: var(--accent); }
+  kbd { font: .85em ui-monospace, Consolas, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; background: var(--cell); }
+  /* Lösungsblock unter dem Ergebnis (siehe UI.solution) */
+  .solution { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .solution > p { margin: 0 0 8px; }
+  .solution table { margin-top: 4px; }
+
+  /* Weniger Bewegung, wenn das System es so eingestellt hat */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
+    .confetti { display: none; }
+  }
+  /* hidden muss auch gegen display-Regeln der Spiele gewinnen */
+  [hidden] { display: none !important; }

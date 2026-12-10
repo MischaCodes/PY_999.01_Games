@@ -1,0 +1,560 @@
+@@title Glühwürmchen
+@@sub Ein Labyrinth-Jagdspiel.
+@@known Pac-Man
+@@genre Geschicklichkeit
+@@css
+  /* Punkte blinken kurz in Warnfarbe, wenn es Punkte gibt (Klasse .up). */
+  .score.up { color: var(--warn); }
+  .play { outline: none; }
+  /* Labyrinth als Canvas im Seitenverhältnis 19:21 Felder; Breite so begrenzt,
+     dass es auch auf kleinen Bildschirmen ganz sichtbar bleibt. */
+  canvas#maze { display: block; width: min(100%, 460px, calc(62vh * 19 / 21)); aspect-ratio: 19 / 21; margin: 0 auto;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--well); touch-action: none; }
+  /* Zeile unter dem Spielfeld: Leben, Runde, verbleibende Funken, Restzeit */
+  .stats { display: flex; justify-content: center; gap: 22px; margin-top: 10px; }
+  .stats .lbl { color: var(--muted); font-size: .8rem; margin: 0; text-align: center; }
+  .stats .val { font: 700 1.2rem/1.2 ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; text-align: center; }
+  .stats .val.low { color: var(--warn); }
+  /* Steuerkreuz fürs Handy: ↑ oben in der Mitte, darunter ← ↓ → */
+  .pad { display: grid; grid-template-columns: repeat(3, 64px); grid-template-areas: ". up ." "left down right";
+    gap: 8px; justify-content: center; margin-top: 12px; }
+  .pad button { padding: 12px 0; font-size: 1.2rem; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  .pad [data-dir="0"] { grid-area: up; } .pad [data-dir="1"] { grid-area: right; }
+  .pad [data-dir="2"] { grid-area: down; } .pad [data-dir="3"] { grid-area: left; }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (Zahl und Tempo der Schatten).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in gluehwuermchen.txt. -->
+{{levels:2 Schatten · gemächlich|3 Schatten · ruhig|3 Schatten · flott|4 Schatten · schnell|4 Schatten · sehr schnell}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (3 Schatten · ruhig)}}
+@@rules
+        <li>Du bist das <b>Glühwürmchen</b> und sammelst alle <b>Funken</b> im Labyrinth ein (10 Punkte je Funke).</li>
+        <li><b>Schatten</b> jagen dich. Berührt dich einer, verlierst du ein Leben; du hast drei.</li>
+        <li>Eine <b>Laterne</b> (50 Punkte) lässt die Schatten für ein paar Sekunden fliehen. Dann kannst du sie fangen:
+          200, 400, 800 und 1600 Punkte. Gefangene Schatten kehren in die Mitte zurück.</li>
+        <li>Sind alle Funken eingesammelt, gibt es 500 × Runde Bonus und ein neues Labyrinth; die Schatten werden etwas schneller.</li>
+        <li>Tastatur: <kbd>←</kbd> <kbd>↑</kbd> <kbd>→</kbd> <kbd>↓</kbd> oder <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>.
+          Am Handy: über das Spielfeld wischen oder die Knöpfe darunter. Eine Richtung kannst du schon vor der Abzweigung wählen.</li>
+        <li>Das Spiel endet, wenn alle Leben weg sind oder das Zeitlimit abgelaufen ist. Wer die meisten Punkte hat, gewinnt.</li>
+@@game
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta" id="meta"></div>
+      </div>
+      <!-- tabindex: das Spielfeld kann den Fokus bekommen und empfängt so die Pfeiltasten -->
+      <div class="play" id="play" tabindex="0" aria-label="Spielfeld">
+        <canvas id="maze"></canvas>
+      </div>
+      <div class="stats">
+        <div><p class="lbl">Leben</p><div class="val" id="lives">3</div></div>
+        <div><p class="lbl">Runde</p><div class="val" id="round">1</div></div>
+        <div><p class="lbl">Funken</p><div class="val" id="left">0</div></div>
+        <div id="timeBox"><p class="lbl">Restzeit</p><div class="val" id="time">0:00</div></div>
+      </div>
+      <!-- data-dir: Richtungsnummer wie in DIRS (0 oben, 1 rechts, 2 unten, 3 links) -->
+      <div class="pad">
+        <button data-dir="0" aria-label="Nach oben">↑</button>
+        <button data-dir="3" aria-label="Nach links">←</button>
+        <button data-dir="2" aria-label="Nach unten">↓</button>
+        <button data-dir="1" aria-label="Nach rechts">→</button>
+      </div>
+    </div>
+@@js
+/* ===== Glühwürmchen: Logik ===== */
+/* Das Spielfeld ist ein Gitter aus COLS×ROWS Feldern. Jedes Feld ist Wand oder Gang.
+   Figuren stehen immer auf einem Feld (c = Spalte, r = Zeile) und laufen von dort
+   in Richtung dir zum Nachbarfeld; prog (0 … 1) sagt, wie weit sie schon sind.
+   Nur in der Feldmitte (prog = 0) kann eine Figur abbiegen. */
+const COLS = 19, ROWS = 21, MID = (COLS - 1) / 2;
+const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];            // [dx, dy]: oben, rechts, unten, links
+// Inhalt eines Feldes in maze.items: 0 = leer, SPARK = Funke, LANTERN = Laterne.
+const SPARK = 1, LANTERN = 2;
+// Startfelder als [Spalte, Zeile]: Glühwürmchen unten in der Mitte, Schatten im „Nest“ in der Mitte
+// (HOMES[i] = Startfeld von Schatten i), Laternen in den vier Ecken.
+const HERO_START = [MID, ROWS - 2], HOME_ROW = 9;
+const HOMES = [[MID, HOME_ROW], [MID - 1, HOME_ROW], [MID + 1, HOME_ROW], [MID - 2, HOME_ROW]];
+const LANTERNS = [[1, 1], [COLS - 2, 1], [1, ROWS - 2], [COLS - 2, ROWS - 2]];
+// Schatten je Spielstärke: Anzahl, Tempo im Verhältnis zum Glühwürmchen, Fluchtdauer (s), Anteil zufälliger Abzweigungen.
+const LEVELS = { 1: { guards: 2, speed: 0.72, fright: 8, rand: 0.4 }, 2: { guards: 3, speed: 0.8, fright: 7, rand: 0.3 },
+                 3: { guards: 3, speed: 0.87, fright: 6, rand: 0.2 }, 4: { guards: 4, speed: 0.93, fright: 5, rand: 0.12 },
+                 5: { guards: 4, speed: 0.98, fright: 4, rand: 0.06 } };
+// Punkte: Funke, Laterne, erster gefangener Schatten (jeder weitere doppelt), Rundenbonus × Runde.
+const HERO_SPEED = 6.5;                                     // Felder pro Sekunde
+const SPARK_POINTS = 10, LANTERN_POINTS = 50, CATCH_POINTS = 200, ROUND_BONUS = 500;
+
+// Gegenrichtung: oben ↔ unten, links ↔ rechts.
+const opposite = (d) => (d + 2) % 4;
+
+/* Labyrinth je Codewort und Runde: Gänge per Tiefensuche in der linken Hälfte samt
+   Mittelspalte, gespiegelt; danach Sackgassen geöffnet und einige Querwände entfernt,
+   damit es Rundwege gibt. 1 = Wand, 0 = Gang. */
+function makeMaze(word, round) {
+  // Eigene Zufallsquelle nur fürs Labyrinth: hängt von Codewort und Runde ab, nicht vom Spielverlauf.
+  const rnd = seeded("gluehwuermchen", word, "labyrinth", round);
+  const g = Array.from({ length: ROWS }, () => new Array(COLS).fill(1));
+  // Ein Feld zum Gang machen – immer zusammen mit seinem Spiegelfeld rechts.
+  const open = (r, c) => { g[r][c] = 0; g[r][COLS - 1 - c] = 0; };
+  // Tiefensuche: Räume liegen auf ungeraden Zeilen/Spalten, dazwischen Wände. Von einem Raum aus
+  // zu einem zufälligen, noch unbesuchten Nachbarraum gehen und die Wand dazwischen öffnen;
+  // geht es nicht weiter, zurück zum vorigen Raum. Ergebnis: ein Labyrinth ohne Rundwege.
+  const seen = new Set(["1,1"]), stack = [[1, 1]];
+  open(1, 1);
+  while (stack.length) {
+    const [r, c] = stack[stack.length - 1];
+    const nb = DIRS.map(([dx, dy]) => [r + 2 * dy, c + 2 * dx, r + dy, c + dx])
+      .filter(([nr, nc]) => nr > 0 && nr < ROWS - 1 && nc > 0 && nc <= MID && !seen.has(nr + "," + nc));
+    if (!nb.length) { stack.pop(); continue; }
+    const [nr, nc, wr, wc] = nb[randInt(rnd, nb.length)];
+    open(wr, wc); open(nr, nc);
+    seen.add(nr + "," + nc); stack.push([nr, nc]);
+  }
+  // Nest der Schatten in der Mitte freimachen.
+  for (const [c, r] of HOMES) open(r, c);
+  // Sackgassen öffnen: Jeder Raum mit nur einem Ausgang bekommt einen zweiten – bevorzugt zu
+  // einer anderen Sackgasse. So kann man den Schatten immer ausweichen.
+  const exits = (r, c) => DIRS.filter(([dx, dy]) => !g[r + dy][c + dx]).length;
+  for (let r = 1; r < ROWS - 1; r += 2) for (let c = 1; c <= MID; c += 2) {
+    if (exits(r, c) !== 1) continue;
+    const walls = DIRS.filter(([dx, dy]) => g[r + dy][c + dx] && r + 2 * dy > 0 && r + 2 * dy < ROWS - 1
+                                             && c + 2 * dx > 0 && c + 2 * dx < COLS - 1);
+    const dead = walls.filter(([dx, dy]) => exits(r + 2 * dy, c + 2 * dx) === 1);
+    const pick = dead.length ? dead : walls;
+    const [dx, dy] = pick[randInt(rnd, pick.length)];
+    open(r + dy, c + dx);
+  }
+  // Zusätzlich etwa 7 % der Wände zwischen zwei Räumen entfernen ((r + c) ungerade = Wand zwischen Räumen,
+  // nicht die Eckpfeiler) – das gibt weitere Rundwege.
+  for (let r = 1; r < ROWS - 1; r++) for (let c = 1; c <= MID; c++) {
+    if (g[r][c] && (r + c) % 2 && rnd() < 0.07) open(r, c);
+  }
+  // Funken auf jedem Gang außer den Startfeldern, Laternen in den Ecken.
+  const items = g.map((row) => row.map((v) => (v ? 0 : SPARK)));
+  for (const [c, r] of [...HOMES, [MID + 2, HOME_ROW], HERO_START]) items[r][c] = 0;
+  for (const [c, r] of LANTERNS) items[r][c] = LANTERN;
+  const count = items.flat().filter((v) => v).length;
+  return { g, items, count };
+}
+
+// Kann Figur e vom aktuellen Feld aus in Richtung d gehen (kein Wandfeld dort)?
+function canGo(g, e, d) { return d >= 0 && !g[e.r + DIRS[d][1]][e.c + DIRS[d][0]]; }
+// Genaue Position der Figur in Feldern (mit Kommastellen) – zum Zeichnen und für Berührungen.
+function posOf(e) { return e.dir < 0 ? [e.c, e.r] : [e.c + DIRS[e.dir][0] * e.prog, e.r + DIRS[e.dir][1] * e.prog]; }
+// Mitten auf dem Weg umkehren: Ziel- und Startfeld tauschen, prog spiegeln.
+function reverse(e) {
+  e.c += DIRS[e.dir][0]; e.r += DIRS[e.dir][1];
+  e.prog = 1 - e.prog; e.dir = opposite(e.dir);
+}
+
+// Figur um dist Felder bewegen; an jeder Feldmitte entscheidet decide über die Richtung.
+function advance(e, dist, decide, arrive) {
+  while (dist > 0) {
+    if (e.prog === 0) { decide(e); if (e.dir < 0) return; }
+    const step = Math.min(dist, 1 - e.prog);
+    e.prog += step; dist -= step;
+    if (e.prog >= 1 - 1e-9) {
+      e.c += DIRS[e.dir][0]; e.r += DIRS[e.dir][1]; e.prog = 0;
+      if (arrive) arrive(e);
+    }
+  }
+}
+
+// Tempo der Schatten in Feldern pro Sekunde: je Runde 4 % schneller, höchstens 4 % schneller als das Glühwürmchen.
+function guardSpeed(cfg, round) { return HERO_SPEED * Math.min(1.04, cfg.speed * (1 + 0.04 * (round - 1))); }
+
+/* Beschreibung für common.js. Ergebniszeile: Stärke | Limit | n Punkte | Runde n.
+   Rangliste je Stärke und Limit: mehr Punkte zuerst, bei Gleichstand die höhere Runde. */
+const GAME = {
+  id: "gluehwuermchen",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 4) return null;
+    const strength = parseLevel(f[0]), limit = parseLimit(f[1]), points = parseCount(f[2], "Punkte");
+    const rd = /^Runde (\d+)$/.exec(f[3]);
+    return strength && limit !== null && points !== null && rd ? { strength, limit, points, round: Number(rd[1]) } : null;
+  },
+  group: (r) => levelText(r.strength) + " · " + limitText(r.limit),
+  compare: (a, b) => (b.points - a.points) || (b.round - a.round),
+  columns: ["Punkte", "Runde"],
+  cells: (r) => [String(r.points), String(r.round)],
+};
+
+/* ===== Glühwürmchen: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  /* Zustand der laufenden Partie:
+     maze: Labyrinth der Runde; left: noch einzusammelnde Funken und Laternen;
+     hero/guards: Figuren { c, r, dir, prog }; want: gewünschte Richtung des Glühwürmchens (-1 = keine);
+     frightLeft: Restsekunden der Flucht nach einer Laterne; chain: wie viele Schatten in dieser Flucht gefangen;
+     pops: aufsteigende Punktzahlen nach einem Fang;
+     mode: „ready“ (kurz vor dem Start), „play“, „dead“ (gerade erwischt), „clear“ (Runde geschafft);
+     freeze: Restdauer der Pause in den Zuständen außer „play“. */
+  let word = "", cfg = null, strength = 1, limit = 0, round = 1, maze = null, left = 0;
+  let hero = null, guards = [], want = -1, rnd = null;
+  let points = 0, lives = 3, frightLeft = 0, chain = 0, pops = [];
+  let mode = "ready", freeze = 0, playing = false, timeUp = false;
+  let startAt = 0, endAt = 0, lastT = 0, shownSec = -1, raf = 0, colors = {};
+
+  // Zeichenfläche des Labyrinths.
+  const cv = $("maze"), ctx = cv.getContext("2d");
+
+  // Farben aus den CSS-Variablen lesen (Canvas kennt keine CSS-Variablen); p = Farben der vier Schatten.
+  function readColors() {
+    const cs = getComputedStyle(document.documentElement);
+    const v = (n) => cs.getPropertyValue(n).trim();
+    colors = { well: v("--well"), wall: v("--accent"), lamp: v("--lamp"), ink: v("--ink"), panel: v("--panel"),
+               muted: v("--muted"), p: ["--p2", "--p5", "--p6", "--p1"].map(v) };
+    // Immer Nacht: dunkler Grund, Hecken in Grün, damit Funken und Glühwürmchen leuchten.
+    colors.p = ["#ff8a5c", "#c88cff", "#ff6f7f", "#6ab4ff"];
+    colors.night = "#0b1a1c"; colors.hedge = "#2f9a5a";
+  }
+
+  // Canvas-Auflösung an die angezeigte Größe und die Pixeldichte anpassen (scharf auf HiDPI).
+  function sizeCanvas() {
+    const d = window.devicePixelRatio || 1, b = cv.getBoundingClientRect();
+    cv.width = Math.round(b.width * d); cv.height = Math.round(b.height * d);
+  }
+
+  // Start: Einstellungen übernehmen, erstes Labyrinth erzeugen, Spielschleife starten.
+  UI.start((p) => {
+    word = p.word; strength = p.level; limit = p.limit; cfg = LEVELS[strength];
+    round = 1; points = 0; lives = 3;
+    $("meta").textContent = levelText(strength) + " · " + limitText(limit);
+    $("timeBox").hidden = !limit;
+    timeUp = false; shownSec = -1;
+    readColors(); sizeCanvas();
+    newRound();
+    playing = true;
+    lastT = startAt = performance.now();
+    endAt = startAt + limit * 60000;
+    raf = requestAnimationFrame(tick);
+    $("play").focus();
+  });
+
+  // Größe des Fensters oder Hell/Dunkel geändert → neu zeichnen.
+  window.addEventListener("resize", () => { if (playing) { sizeCanvas(); draw(lastT); } });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); if (playing) draw(lastT); });
+
+  // Neue Runde: neues Labyrinth und eigene Zufallsquelle für die Entscheidungen der Schatten.
+  function newRound() {
+    maze = makeMaze(word, round);
+    left = maze.count;
+    rnd = seeded("gluehwuermchen", word, "schatten", strength, round);
+    resetPositions();
+  }
+
+  // Alle Figuren auf ihre Startfelder; die Schatten verlassen das Nest nacheinander (wait in Sekunden).
+  // Danach kurze Pause „Bereit?“.
+  function resetPositions() {
+    hero = { c: HERO_START[0], r: HERO_START[1], dir: -1, prog: 0, face: 0 };
+    want = -1;
+    guards = HOMES.slice(0, cfg.guards).map(([c, r], i) => ({ i, c, r, dir: -1, prog: 0, wait: 0.5 + 2.5 * i, scared: false }));
+    frightLeft = 0; chain = 0; pops = [];
+    mode = "ready"; freeze = 1.5;
+  }
+
+  // Glühwürmchen in der Feldmitte: in die gewünschte Richtung abbiegen, wenn frei; sonst geradeaus
+  // weiter; vor einer Wand stehen bleiben. face merkt sich die Blickrichtung fürs Zeichnen.
+  function heroDecide(e) {
+    if (canGo(maze.g, e, want)) e.dir = want;
+    else if (!canGo(maze.g, e, e.dir)) e.dir = -1;
+    if (e.dir >= 0) e.face = e.dir;
+  }
+
+  // Glühwürmchen erreicht ein Feld: Funke oder Laterne einsammeln. Eine Laterne macht alle Schatten
+  // ängstlich, und sie drehen sofort um. Ist alles eingesammelt, ist die Runde geschafft.
+  function heroArrive(e) {
+    const it = maze.items[e.r][e.c];
+    if (!it) return;
+    maze.items[e.r][e.c] = 0;
+    left--;
+    if (it === SPARK) { addPoints(SPARK_POINTS); SFX.play("pop", 1.3 + 0.2 * (left % 3)); }
+    else {
+      addPoints(LANTERN_POINTS);
+      SFX.play("level");
+      frightLeft = cfg.fright; chain = 0;
+      for (const gd of guards) {
+        gd.scared = true;
+        if (gd.dir >= 0 && gd.prog > 0) reverse(gd);
+      }
+    }
+    if (!left) { addPoints(ROUND_BONUS * round); mode = "clear"; freeze = 1.6; SFX.play("win"); }
+  }
+
+  // Ziel je Schatten: direkt, vor das Glühwürmchen, scheu (aus der Nähe in eine Ecke) oder von der Seite.
+  function targetOf(gd) {
+    const [hx, hy] = posOf(hero), d = DIRS[hero.face];
+    if (gd.i === 1) return [hx + 4 * d[0], hy + 4 * d[1]];
+    if (gd.i === 2) return Math.hypot(gd.c - hx, gd.r - hy) > 6 ? [hx, hy] : [1, ROWS - 2];
+    if (gd.i === 3) { const g0 = guards[0]; return [2 * hx - g0.c, 2 * hy - g0.r]; }
+    return [hx, hy];
+  }
+
+  // Schatten in der Feldmitte: wählt unter den freien Richtungen (nicht zurück, außer in einer Sackgasse)
+  // die, die sein Ziel am stärksten verkürzt – auf der Flucht die, die am weitesten vom Glühwürmchen
+  // wegführt. Mit einer gewissen Wahrscheinlichkeit (je nach Stärke) biegt er stattdessen zufällig ab.
+  function guardDecide(gd) {
+    const rev = gd.dir < 0 ? -1 : opposite(gd.dir);
+    let opts = [0, 1, 2, 3].filter((d) => d !== rev && canGo(maze.g, gd, d));
+    if (!opts.length) opts = [0, 1, 2, 3].filter((d) => canGo(maze.g, gd, d));
+    if (!opts.length) { gd.dir = -1; return; }
+    if (rnd() < (gd.scared ? 0.25 : cfg.rand)) { gd.dir = opts[randInt(rnd, opts.length)]; return; }
+    const [tx, ty] = gd.scared ? posOf(hero) : targetOf(gd), sign = gd.scared ? -1 : 1;
+    const dist = (d) => sign * Math.hypot(gd.c + DIRS[d][0] - tx, gd.r + DIRS[d][1] - ty);
+    gd.dir = opts.reduce((a, b) => (dist(b) < dist(a) ? b : a));
+  }
+
+  // Punkte gutschreiben und die Anzeige kurz aufleuchten lassen.
+  function addPoints(n) {
+    points += n;
+    const s = $("score");
+    s.classList.add("up"); setTimeout(() => s.classList.remove("up"), 250);
+  }
+
+  // Berührungen prüfen (Abstand unter 0,6 Feldern): ängstlicher Schatten → gefangen, zurück ins Nest
+  // (wartet 3 s); sonst verliert das Glühwürmchen ein Leben.
+  function collide() {
+    const [hx, hy] = posOf(hero);
+    for (const gd of guards) {
+      const [x, y] = posOf(gd);
+      if (Math.hypot(x - hx, y - hy) > 0.6) continue;
+      if (gd.scared) {
+        const n = CATCH_POINTS << Math.min(chain++, 3);
+        addPoints(n);
+        pops.push({ x, y, text: String(n), t: 1 });
+        SFX.play("coin", 1 + 0.15 * Math.min(chain, 4));
+        const [c, r] = HOMES[gd.i];
+        Object.assign(gd, { c, r, dir: -1, prog: 0, wait: 3, scared: false });
+      } else {
+        lives--;
+        mode = "dead"; freeze = 1.4;
+        SFX.play("bad"); SFX.play("drop", 0.5);
+        return;
+      }
+    }
+  }
+
+  // Ende einer Pause: „ready“ → los; „dead“ → Spielende oder neu aufstellen; „clear“ → nächste Runde.
+  function afterFreeze() {
+    if (mode === "ready") { mode = "play"; return; }
+    if (mode === "dead") { if (!lives) return end(); resetPositions(); return; }
+    if (mode === "clear") { round++; newRound(); }
+  }
+
+  // Spielzustand um dt Sekunden weiterrechnen.
+  function update(dt) {
+    for (const p of pops) p.t -= dt;
+    pops = pops.filter((p) => p.t > 0);
+    if (mode !== "play") { if ((freeze -= dt) <= 0) afterFreeze(); return; }
+    if (frightLeft > 0 && (frightLeft -= dt) <= 0) { frightLeft = 0; for (const gd of guards) gd.scared = false; }
+    // In kleinen Schritten, damit niemand durch einen anderen hindurchläuft.
+    const steps = Math.ceil((dt * HERO_SPEED) / 0.25), h = dt / steps;
+    for (let s = 0; s < steps && mode === "play"; s++) {
+      if (hero.dir >= 0 && want === opposite(hero.dir) && hero.prog > 0) { reverse(hero); hero.face = hero.dir; }
+      advance(hero, HERO_SPEED * h, heroDecide, heroArrive);
+      for (const gd of guards) {
+        if (gd.wait > 0) { gd.wait -= h; continue; }
+        advance(gd, (gd.scared ? HERO_SPEED * 0.55 : guardSpeed(cfg, round)) * h, guardDecide, null);
+      }
+      if (mode === "play") collide();
+    }
+  }
+
+  // Spielschleife (je Bildschirmbild): Restzeit prüfen, weiterrechnen, zeichnen.
+  // dt ist auf 50 ms begrenzt, damit nach einem Ruckler niemand durch Wände springt.
+  function tick(now) {
+    if (!playing) return;
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+    if (limit) {
+      const sec = Math.max(0, Math.ceil((endAt - now) / 1000));
+      if (sec !== shownSec) {
+        if (shownSec !== -1 && sec <= 10 && sec > 0) SFX.play("tick");
+        shownSec = sec;
+        $("time").textContent = fmtSec(sec);
+        $("time").classList.toggle("low", sec <= 15);
+      }
+      if (!sec) { timeUp = true; return end(); }
+    }
+    update(dt);
+    if (!playing) return;
+    draw(now);
+    raf = requestAnimationFrame(tick);
+  }
+
+  // Ganzes Bild zeichnen: Wände, Funken, Laternen, Figuren, Punktzahlen, Hinweistext; dazu die Zähler.
+  function draw(now) {
+    const cs = cv.width / COLS, t = now / 1000, g = maze.g;
+    const mid = (v) => (v + 0.5) * cs;
+    // Nachthimmel über der Wiese
+    const sky = ctx.createRadialGradient(cv.width / 2, cv.height * 0.45, cs, cv.width / 2, cv.height / 2, cv.width * 0.8);
+    sky.addColorStop(0, "#143236"); sky.addColorStop(1, colors.night);
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    // Wände als Hecken: dunkler Sockel, darüber hellere Blätter
+    ctx.lineCap = "round";
+    const hedges = () => {
+      ctx.beginPath();
+      for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+        if (!g[r][c]) continue;
+        ctx.moveTo(mid(c), mid(r)); ctx.lineTo(mid(c) + 0.01, mid(r));
+        if (c + 1 < COLS && g[r][c + 1]) { ctx.moveTo(mid(c), mid(r)); ctx.lineTo(mid(c + 1), mid(r)); }
+        if (r + 1 < ROWS && g[r + 1][c]) { ctx.moveTo(mid(c), mid(r)); ctx.lineTo(mid(c), mid(r + 1)); }
+      }
+    };
+    hedges();
+    ctx.strokeStyle = "#174a2c"; ctx.lineWidth = cs * 0.5; ctx.stroke();
+    ctx.strokeStyle = colors.hedge; ctx.lineWidth = cs * 0.34; ctx.stroke();
+    ctx.save(); ctx.translate(-cs * 0.04, -cs * 0.05);
+    ctx.strokeStyle = "rgba(160,240,170,.35)"; ctx.lineWidth = cs * 0.1; ctx.stroke();
+    ctx.restore();
+    // Funken und Laternen, mit Lichtschein
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+      const it = maze.items[r][c];
+      if (it === SPARK) {
+        const k = 0.75 + 0.25 * Math.sin(t * 4 + r * 1.7 + c);
+        const gl = ctx.createRadialGradient(mid(c), mid(r), 0, mid(c), mid(r), cs * 0.35);
+        gl.addColorStop(0, "rgba(255,230,120," + 0.5 * k + ")"); gl.addColorStop(1, "rgba(255,230,120,0)");
+        ctx.fillStyle = gl; ctx.globalAlpha = 1;
+        ctx.beginPath(); ctx.arc(mid(c), mid(r), cs * 0.35, 0, 2 * Math.PI); ctx.fill();
+        ctx.fillStyle = "#fff6c0";
+        ctx.beginPath(); ctx.arc(mid(c), mid(r), cs * 0.09 * k, 0, 2 * Math.PI); ctx.fill();
+      } else if (it === LANTERN) {
+        const R = cs * 0.26 * (1 + 0.12 * Math.sin(t * 6));
+        const gl = ctx.createRadialGradient(mid(c), mid(r), 0, mid(c), mid(r), cs * 0.9);
+        gl.addColorStop(0, "rgba(255,200,80,.6)"); gl.addColorStop(1, "rgba(255,200,80,0)");
+        ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(mid(c), mid(r), cs * 0.9, 0, 2 * Math.PI); ctx.fill();
+        const body = ctx.createRadialGradient(mid(c) - R * 0.3, mid(r) - R * 0.3, 1, mid(c), mid(r), R);
+        body.addColorStop(0, "#fffbe0"); body.addColorStop(1, colors.lamp);
+        ctx.fillStyle = body;
+        ctx.beginPath(); ctx.arc(mid(c), mid(r), R, 0, 2 * Math.PI); ctx.fill();
+        ctx.strokeStyle = "#6a4a20"; ctx.lineWidth = cs * 0.05;   // Henkel
+        ctx.beginPath(); ctx.arc(mid(c), mid(r) - R, R * 0.5, Math.PI, 0); ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+    for (const gd of guards) drawGuard(gd, cs, t);
+    if (mode !== "dead" || Math.floor(t * 8) % 2) drawHero(cs, t);
+    ctx.font = "700 " + Math.round(cs * 0.6) + "px system-ui, sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    for (const p of pops) {
+      ctx.globalAlpha = Math.min(1, p.t * 2); ctx.fillStyle = "#fff6c0";
+      ctx.save(); ctx.shadowColor = colors.lamp; ctx.shadowBlur = cs * 0.5;
+      ctx.fillText(p.text, mid(p.x), mid(p.y) - (1 - p.t) * cs);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+    const msg = { ready: round > 1 && left === maze.count ? "Runde " + round : "Bereit?", dead: lives ? "Erwischt!" : "Spiel vorbei",
+                  clear: "Runde geschafft!" }[mode];
+    if (msg) banner(msg, cs);
+    $("score").textContent = points;
+    $("lives").textContent = lives;
+    $("round").textContent = round;
+    $("left").textContent = left;
+  }
+
+  // Hinweistext („Bereit?“, „Erwischt!“ …) in einem Kasten unter dem Nest.
+  function banner(text, cs) {
+    ctx.font = "700 " + Math.round(cs * 0.95) + "px system-ui, sans-serif";
+    const w = ctx.measureText(text).width + cs * 1.4, h = cs * 1.6, x = (cv.width - w) / 2, y = (HOME_ROW + 2.5) * cs - h / 2;
+    ctx.fillStyle = "#0b1a1c"; ctx.globalAlpha = 0.88;
+    ctx.save(); ctx.shadowColor = colors.lamp; ctx.shadowBlur = cs * 0.8;
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, h / 2); ctx.fill();
+    ctx.restore();
+    ctx.globalAlpha = 1; ctx.strokeStyle = colors.lamp; ctx.lineWidth = Math.max(1, cs * 0.06); ctx.stroke();
+    ctx.fillStyle = "#fff6c0";
+    ctx.fillText(text, cv.width / 2, y + h / 2);
+  }
+
+  // Zwei Augen, die in Richtung d schauen (ohne Richtung nach unten).
+  function eyes(x, y, d, cs, size) {
+    const [dx, dy] = DIRS[d < 0 ? 2 : d], sx = cs * 0.13;
+    for (const s of [-1, 1]) {
+      const ex = x + (dy ? s * sx : dx * cs * 0.06), ey = y + (dx ? s * sx : dy * cs * 0.06) - (dx ? cs * 0.05 : 0);
+      ctx.fillStyle = colors.panel;
+      ctx.beginPath(); ctx.arc(ex, ey, cs * 0.09 * size, 0, 2 * Math.PI); ctx.fill();
+      ctx.fillStyle = "#111";
+      ctx.beginPath(); ctx.arc(ex + dx * cs * 0.035, ey + dy * cs * 0.035, cs * 0.045 * size, 0, 2 * Math.PI); ctx.fill();
+    }
+  }
+
+  // Glühwürmchen: leuchtender Körper mit zwei Flügeln, die flattern.
+  function drawHero(cs, t) {
+    const [c, r] = posOf(hero), x = (c + 0.5) * cs, y = (r + 0.5) * cs;
+    const flap = 0.7 + 0.3 * Math.sin(t * (hero.dir >= 0 ? 30 : 8));
+    ctx.fillStyle = "#cfe8ff"; ctx.globalAlpha = 0.45;
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.ellipse(x + s * cs * 0.26, y - cs * 0.16, cs * 0.2 * flap, cs * 0.12, s * 0.6, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    const gl = ctx.createRadialGradient(x, y, 0, x, y, cs * 1.3);   // Lichtkreis
+    gl.addColorStop(0, "rgba(255,240,120,.45)"); gl.addColorStop(1, "rgba(255,240,120,0)");
+    ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(x, y, cs * 1.3, 0, 2 * Math.PI); ctx.fill();
+    ctx.save(); ctx.shadowColor = colors.lamp; ctx.shadowBlur = cs * 0.9;
+    const body = ctx.createRadialGradient(x - cs * 0.1, y - cs * 0.1, 1, x, y, cs * 0.3);
+    body.addColorStop(0, "#ffffe8"); body.addColorStop(1, colors.lamp);
+    ctx.fillStyle = body;
+    ctx.beginPath(); ctx.arc(x, y, cs * 0.3, 0, 2 * Math.PI); ctx.fill();
+    ctx.restore();
+    eyes(x, y, hero.face, cs, 0.9);
+  }
+
+  // Schatten: Raute in eigener Farbe; auf der Flucht grau, kurz vor Ende blinkend.
+  function drawGuard(gd, cs, t) {
+    const [c, r] = posOf(gd), x = (c + 0.5) * cs, y = (r + 0.5) * cs, k = cs * 0.34;
+    let col = colors.p[gd.i];
+    if (gd.scared) col = frightLeft < 1.5 && Math.floor(t * 6) % 2 ? "#e8f0ff" : "#5a6aa0";
+    ctx.lineWidth = cs * 0.12; ctx.lineJoin = "round";
+    ctx.globalAlpha = gd.wait > 0 ? 0.55 : 1;
+    ctx.save(); ctx.shadowColor = col; ctx.shadowBlur = cs * 0.5;
+    const body = ctx.createLinearGradient(x, y - k, x, y + k);
+    body.addColorStop(0, col); body.addColorStop(1, "#1a1030");
+    ctx.fillStyle = body; ctx.strokeStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(x, y - k); ctx.lineTo(x + k, y); ctx.lineTo(x, y + k); ctx.lineTo(x - k, y);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore();
+    ctx.globalAlpha = 1;
+    eyes(x, y, gd.dir, cs, gd.scared ? 0.7 : 1);
+  }
+
+  /* Steuerung: Tasten, Knöpfe und Wischen setzen die gewünschte Richtung;
+     sie gilt, sobald die Abzweigung frei ist. */
+  const KEYS = { ArrowUp: 0, ArrowRight: 1, ArrowDown: 2, ArrowLeft: 3, w: 0, d: 1, s: 2, a: 3, W: 0, D: 1, S: 2, A: 3 };
+  $("play").addEventListener("keydown", (ev) => {
+    if (!playing || !(ev.key in KEYS)) return;
+    ev.preventDefault();
+    want = KEYS[ev.key];
+  });
+  for (const b of document.querySelectorAll(".pad button")) {
+    b.addEventListener("pointerdown", (ev) => { ev.preventDefault(); if (playing) want = Number(b.dataset.dir); });
+  }
+  let swipe = null;
+  cv.addEventListener("pointerdown", (ev) => { swipe = [ev.clientX, ev.clientY]; cv.setPointerCapture(ev.pointerId); ev.preventDefault(); });
+  cv.addEventListener("pointermove", (ev) => {
+    if (!swipe || !playing) return;
+    const dx = ev.clientX - swipe[0], dy = ev.clientY - swipe[1];
+    if (Math.hypot(dx, dy) < 18) return;
+    want = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);
+    swipe = [ev.clientX, ev.clientY];
+  });
+  const stopSwipe = () => (swipe = null);
+  cv.addEventListener("pointerup", stopSwipe);
+  cv.addEventListener("pointercancel", stopSwipe);
+
+  // Spielende (keine Leben mehr oder Zeit abgelaufen): Schleife anhalten, Ergebnis zeigen.
+  function end() {
+    if (!playing) return;
+    playing = false;
+    cancelAnimationFrame(raf);
+    draw(performance.now());
+    UI.finish({
+      title: (timeUp ? "Zeit abgelaufen – " : "Spiel vorbei – ") + points + " Punkte",
+      text: "Bis Runde " + round + " gekommen. Deine Ergebniszeile:",
+      fields: [levelText(strength), limitText(limit), points + " Punkte", "Runde " + round],
+      delay: 1200,
+    });
+  }
+})();

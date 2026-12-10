@@ -1,0 +1,378 @@
+@@title Kristallbrecher
+@@sub Ein Weltraum-Abprallspiel.
+@@known Breakout
+@@genre Weltraum
+@@css
+  /* Punkte blinken kurz in Warnfarbe, wenn es Punkte gibt (Klasse .up, siehe bump()). */
+  .score.up { color: var(--warn); }
+  .play { outline: none; }
+  /* Spielfeld als Canvas, 400 × 500 Einheiten (4:5); der Schild folgt Maus oder Finger. */
+  canvas#cv { display: block; width: min(100%, 440px, calc(60vh * 4 / 5)); aspect-ratio: 4 / 5; margin: 0 auto;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--well); touch-action: none; cursor: none; }
+  /* Zeile unter dem Spielfeld: Leben, Wand, Restzeit */
+  .stats { display: flex; justify-content: center; gap: 22px; margin-top: 10px; }
+  .stats .lbl { color: var(--muted); font-size: .8rem; margin: 0; text-align: center; }
+  .stats .val { font: 700 1.2rem/1.2 ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; text-align: center; }
+  .stats .val.low { color: var(--warn); }
+  /* Knöpfe für die Steuerung ohne Maus */
+  .pad { display: flex; gap: 8px; justify-content: center; margin-top: 12px; }
+  .pad button { min-width: 64px; padding: 12px 10px; font-size: 1.1rem; touch-action: none; user-select: none; -webkit-user-select: none; }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (Tempo der Kugel, Breite des Schilds, Zahl der Reihen).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in kristallbrecher.txt. -->
+{{levels:gemächlich · breiter Schild|ruhig|flott|schnell · schmaler Schild|sehr schnell · schmaler Schild}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (ruhig)}}
+@@rules
+        <li>Eine <b>Plasmakugel</b> prallt durchs All. Lenke deinen <b>Energieschild</b> unten so, dass sie zurückfliegt und die
+          <b>Kristallwand</b> oben zerschlägt. Wo die Kugel den Schild trifft, bestimmt den Abprallwinkel.</li>
+        <li>Blaue, grüne und violette Kristalle zerbrechen beim ersten Treffer (10 Punkte), goldene erst beim zweiten (25),
+          graue Metallblöcke beim dritten (50). Je mehr Kristalle ohne Schildberührung fallen, desto mehr Bonus (bis +50 je Kristall).</li>
+        <li>Manche Kristalle lassen eine <b>Kapsel</b> fallen – fang sie mit dem Schild: <b>B</b> breiter Schild, <b>D</b> drei Kugeln,
+          <b>L</b> langsamere Kugel, <b>+</b> ein Leben mehr.</li>
+        <li>Ist die Wand leer, gibt es 100 × Wand Bonus und eine neue, schnellere Wand. Fällt die letzte Kugel unten heraus,
+          kostet das ein Leben; du hast drei.</li>
+        <li>Maus oder Finger: Schild folgt, Tippen schießt die Kugel ab. Tastatur: <kbd>←</kbd> <kbd>→</kbd> lenken, <kbd>Leertaste</kbd> abschießen.</li>
+        <li>Das Spiel endet, wenn alle Leben weg sind oder das Zeitlimit abgelaufen ist. Wer die meisten Punkte hat, gewinnt.</li>
+@@game
+    <!-- Kopf: Punkte links, Einstellungen rechts; darunter Spielfeld, Zähler und Knöpfe. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta" id="meta"></div>
+      </div>
+      <!-- tabindex: das Spielfeld kann den Fokus bekommen und empfängt so die Tasten -->
+      <div class="play" id="play" tabindex="0" aria-label="Spielfeld"><canvas id="cv"></canvas></div>
+      <div class="stats">
+        <div><p class="lbl">Leben</p><div class="val" id="lives">3</div></div>
+        <div><p class="lbl">Wand</p><div class="val" id="wave">1</div></div>
+        <div id="timeBox"><p class="lbl">Restzeit</p><div class="val" id="time">0:00</div></div>
+      </div>
+      <!-- data-hold: lenken, solange gedrückt; der mittlere Knopf schießt die Kugel ab -->
+      <div class="pad">
+        <button data-hold="left" aria-label="Schild nach links">←</button>
+        <button id="fireBtn" aria-label="Kugel abschießen">Los</button>
+        <button data-hold="right" aria-label="Schild nach rechts">→</button>
+      </div>
+    </div>
+@@js
+{{include:canvas.js}}
+
+/* ===== Kristallbrecher: Logik ===== */
+/* Spielfeld VW × VH Einheiten, y wächst nach unten. Der Schild liegt bei SHIELD_Y,
+   die Kristallwand besteht aus COLS Spalten ab WALL_TOP. */
+const VW = 400, VH = 500, SHIELD_Y = 462, SHIELD_H = 10, BALL_R = 6;
+const COLS = 10, BW = 36, BH = 16, GAP = 2, WALL_LEFT = (VW - COLS * (BW + GAP) + GAP) / 2, WALL_TOP = 56;
+const SHIELD_SPEED = 420, CAPSULE_SPEED = 95, MAX_BALLS = 6, AUTO_LAUNCH = 4;
+const WAVE_BONUS = 100, COMBO_STEP = 5, COMBO_MAX = 50;
+// Kristallarten: Treffer bis zum Bruch und Punkte.
+const KINDS = { glass: { hits: 1, points: 10 }, gold: { hits: 2, points: 25 }, metal: { hits: 3, points: 50 } };
+// Kapseln: Buchstabe und Wirkung (B breiter, D drei Kugeln, L langsamer, + Leben).
+const CAPSULES = ["B", "D", "L", "+"];
+// Spielstärke → Grundtempo der Kugel, Schildbreite, Zahl der Reihen.
+const LEVELS = { 1: { speed: 230, shield: 92, rows: 5 }, 2: { speed: 260, shield: 82, rows: 6 }, 3: { speed: 290, shield: 74, rows: 6 },
+                 4: { speed: 320, shield: 66, rows: 7 }, 5: { speed: 350, shield: 58, rows: 8 } };
+
+// Je Wand 6 % schneller.
+function waveSpeed(wave) { return 1 + 0.06 * (wave - 1); }
+
+/* Kristallwand aus dem Codewort: links-rechts-symmetrisches Muster, je Wand mehr harte Kristalle.
+   Jeder Kristall { x, y, kind, hits, row, drop } – drop ist der Buchstabe einer Kapsel oder null. */
+function makeWall(word, strength, wave) {
+  const rnd = seeded("kristallbrecher", word, strength, wave), rows = LEVELS[strength].rows, bricks = [];
+  const pGold = Math.min(0.35, 0.1 + 0.04 * wave), pMetal = Math.min(0.15, 0.02 * (wave - 1));
+  do {
+    bricks.length = 0;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < COLS / 2; c++) {
+        if (rnd() < 0.18) continue;                          // Lücke (beidseitig gleich)
+        const x = rnd(), kind = x < pMetal ? "metal" : x < pMetal + pGold ? "gold" : "glass";
+        for (const cc of [c, COLS - 1 - c]) {
+          const drop = rnd() < 0.11 ? CAPSULES[randInt(rnd, CAPSULES.length)] : null;
+          bricks.push({ x: WALL_LEFT + cc * (BW + GAP), y: WALL_TOP + r * (BH + GAP), kind, hits: KINDS[kind].hits, row: r, drop });
+        }
+      }
+    }
+  } while (bricks.length < 24);
+  return bricks;
+}
+
+const GAME = scoreGame("kristallbrecher", "Wand");
+
+/* ===== Kristallbrecher: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  /* Zustand der laufenden Partie:
+     shieldX/targetX: Mitte des Schilds und (bei Maus/Finger) Zielposition; balls: { x, y, vx, vy, trail };
+     bricks: Kristalle der Wand; capsules: fallende Kapseln { x, y, kind }; wideT/slowT: Restdauer der Extras;
+     combo: Kristalle seit der letzten Schildberührung; mode: „ready“ (Kugel liegt auf dem Schild),
+     „play“, „lost“ (Kugel verloren), „clear“ (Wand leer), „over“; freeze: Restdauer der Pause. */
+  let word = "", cfg = null, strength = 1, limit = 0, wave = 1, stars = [];
+  let shieldX = VW / 2, targetX = null, balls = [], bricks = [], capsules = [], wideT = 0, slowT = 0, combo = 0, readyT = 0;
+  let points = 0, lives = 3, mode = "ready", freeze = 0, playing = false, timeUp = false, t = 0, scale = 1, timeLeft = null, colors = {};
+
+  const cv = $("cv"), ctx = cv.getContext("2d"), sparkle = sparks();   // Funken (nur Bild)
+  const held = heldKeys($("play"), { ArrowLeft: "left", ArrowRight: "right", a: "left", d: "right", A: "left", D: "right" });
+  holdButtons(".pad button[data-hold]", held);
+  const loop = gameLoop(step);
+
+  function readColors() {
+    colors = cssColors({ ink: "--ink", panel: "--panel", muted: "--muted", accent: "--accent", lamp: "--lamp", line: "--line",
+                         bad: "--bad", ok: "--ok", warn: "--warn", p1: "--p1", p3: "--p3", p5: "--p5", p4: "--p4" });
+  }
+
+  // Start: Einstellungen übernehmen, erste Wand aufbauen, Kugel auf den Schild legen, Schleife starten.
+  UI.start((p) => {
+    word = p.word; strength = p.level; limit = p.limit; cfg = LEVELS[strength];
+    wave = 1; points = 0; lives = 3; timeUp = false; t = 0;
+    stars = makeStars(seeded("kristallbrecher", word, "sterne"), 80, VW, VH);
+    $("meta").textContent = levelText(strength) + " · " + limitText(limit);
+    $("timeBox").hidden = !limit;
+    timeLeft = limitWatch(limit, $("time"));
+    readColors(); scale = fitCanvas(cv, VW);
+    bricks = makeWall(word, strength, wave);
+    resetBall();
+    playing = true;
+    loop.start();
+    $("play").focus();
+  });
+
+  window.addEventListener("resize", () => { if (playing) { scale = fitCanvas(cv, VW); draw(); } });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); if (playing) draw(); });
+
+  // Neue Kugel auf den Schild, Extras und Kapseln weg.
+  function resetBall() {
+    balls = [{ x: shieldX, y: SHIELD_Y - BALL_R - 1, vx: 0, vy: 0, trail: [] }];
+    capsules = []; wideT = 0; slowT = 0; combo = 0;
+    mode = "ready"; readyT = AUTO_LAUNCH;
+  }
+
+  const shieldW = () => cfg.shield * (wideT > 0 ? 1.5 : 1);
+  const ballSpeed = () => cfg.speed * waveSpeed(wave) * (slowT > 0 ? 0.7 : 1);
+  function addPoints(n) { points += n; bump($("score")); }
+
+  // Kugel abschießen: schräg nach oben (Richtung je nach Lage auf dem Feld, damit sie nicht senkrecht pendelt).
+  function launch() {
+    if (!playing || mode !== "ready") return;
+    const b = balls[0], a = shieldX < VW / 2 ? 0.35 : -0.35, s = ballSpeed();
+    b.vx = s * Math.sin(a); b.vy = -s * Math.cos(a);
+    mode = "play";
+    SFX.play("laser", 0.8);
+  }
+
+  // Ein Bild weiterrechnen und zeichnen; endet die Zeit, ist Schluss.
+  function step(dt) {
+    t += dt;
+    if (timeLeft()) { timeUp = true; return end(); }
+    update(dt);
+    if (playing) draw();
+  }
+
+  function update(dt) {
+    sparkle.update(dt);
+    moveShield(dt);
+    if (mode === "lost" || mode === "clear" || mode === "over") {
+      if ((freeze -= dt) > 0) return;
+      if (mode === "over") return end();
+      if (mode === "clear") { wave++; bricks = makeWall(word, strength, wave); }
+      return resetBall();
+    }
+    if (mode === "ready") {
+      balls[0].x = shieldX; balls[0].y = SHIELD_Y - BALL_R - 1;
+      if ((readyT -= dt) <= 0) launch();
+      return;
+    }
+    wideT = Math.max(0, wideT - dt); slowT = Math.max(0, slowT - dt);
+    for (const b of balls) moveBall(b, dt);
+    balls = balls.filter((b) => b.y - BALL_R < VH);
+    moveCapsules(dt);
+    if (!balls.length) {
+      lives--;
+      sparkle.burst(shieldX, SHIELD_Y, colors.bad, 24, 140, 0.9);
+      SFX.play("boom");
+      mode = lives ? "lost" : "over"; freeze = 1.3;
+    } else if (!bricks.length) {
+      addPoints(WAVE_BONUS * wave);
+      SFX.play("level");
+      mode = "clear"; freeze = 1.6;
+    }
+  }
+
+  // Schild: Tasten/Knöpfe fahren direkt, Maus/Finger setzt die Zielposition.
+  function moveShield(dt) {
+    const u = (held.has("right") ? 1 : 0) - (held.has("left") ? 1 : 0), half = shieldW() / 2;
+    if (u) { shieldX += u * SHIELD_SPEED * dt; targetX = null; }
+    else if (targetX !== null) shieldX += clamp(targetX - shieldX, -SHIELD_SPEED * 1.6 * dt, SHIELD_SPEED * 1.6 * dt);
+    shieldX = clamp(shieldX, half, VW - half);
+  }
+
+  /* Kugel in kleinen Schritten bewegen (nie mehr als 4 Einheiten), damit sie nicht durch Kristalle
+     hindurchrutscht: Ränder, Schild (Abprallwinkel je nach Trefferstelle), Kristalle. */
+  function moveBall(b, dt) {
+    b.trail.push([b.x, b.y]); if (b.trail.length > 8) b.trail.shift();
+    const s = Math.hypot(b.vx, b.vy), n = Math.max(1, Math.ceil((s * dt) / 4));
+    for (let k = 0; k < n; k++) {
+      const px = b.x, py = b.y;
+      b.x += (b.vx * dt) / n; b.y += (b.vy * dt) / n;
+      if (b.x < BALL_R) { b.x = BALL_R; b.vx = Math.abs(b.vx); SFX.play("tick", 0.5); }
+      if (b.x > VW - BALL_R) { b.x = VW - BALL_R; b.vx = -Math.abs(b.vx); SFX.play("tick", 0.5); }
+      if (b.y < BALL_R) { b.y = BALL_R; b.vy = Math.abs(b.vy); SFX.play("tick", 0.5); }
+      const half = shieldW() / 2;
+      if (b.vy > 0 && b.y + BALL_R >= SHIELD_Y && py + BALL_R <= SHIELD_Y + 2 && Math.abs(b.x - shieldX) <= half + BALL_R) {
+        const off = clamp((b.x - shieldX) / half, -1, 1), a = off * 1.05, v = ballSpeed();
+        b.vx = v * Math.sin(a); b.vy = -v * Math.cos(a); b.y = SHIELD_Y - BALL_R;
+        combo = 0;
+        SFX.play("bounce", 0.9 + 0.2 * Math.abs(off));
+        sparkle.burst(b.x, SHIELD_Y, colors.accent, 6, 60, 0.35);
+      }
+      const hit = bricks.find((k) => k.hits > 0 && b.x + BALL_R > k.x && b.x - BALL_R < k.x + BW && b.y + BALL_R > k.y && b.y - BALL_R < k.y + BH);
+      if (hit) {
+        // Von der Seite gekommen (vorher waagrecht außerhalb) → waagrecht abprallen, sonst senkrecht.
+        if (px + BALL_R <= hit.x || px - BALL_R >= hit.x + BW) b.vx = -b.vx; else b.vy = -b.vy;
+        b.x = px; b.y = py;
+        strike(hit);
+        break;
+      }
+    }
+  }
+
+  // Kristall getroffen: ein Treffer weniger; zerbricht er, gibt es Punkte, Bonus und vielleicht eine Kapsel.
+  function strike(k) {
+    k.hits--;
+    const cx = k.x + BW / 2, cy = k.y + BH / 2, col = brickColor(k);
+    if (k.hits > 0) { SFX.play("hit", 1.4); sparkle.burst(cx, cy, col, 5, 50, 0.3); return; }
+    const bonus = Math.min(COMBO_MAX, COMBO_STEP * combo++);
+    addPoints(KINDS[k.kind].points + bonus);
+    sparkle.burst(cx, cy, col, 16, 120, 0.7);
+    SFX.play("pop", 1.5 - 0.08 * k.row);
+    if (k.drop) capsules.push({ x: cx, y: cy, kind: k.drop });
+    bricks = bricks.filter((x) => x !== k);
+  }
+
+  // Kapseln fallen; berührt eine den Schild, wirkt sie.
+  function moveCapsules(dt) {
+    capsules = capsules.filter((c) => {
+      c.y += CAPSULE_SPEED * dt;
+      if (c.y > VH + 10) return false;
+      if (c.y + 7 < SHIELD_Y || c.y - 7 > SHIELD_Y + SHIELD_H || Math.abs(c.x - shieldX) > shieldW() / 2 + 12) return true;
+      if (c.kind === "B") wideT = 12;
+      else if (c.kind === "L") slowT = 10;
+      else if (c.kind === "+") lives = Math.min(5, lives + 1);
+      else if (c.kind === "D") {
+        const extra = [];
+        for (const b of balls) for (const a of [-0.5, 0.5]) {
+          if (balls.length + extra.length >= MAX_BALLS) break;
+          const ca = Math.cos(a), sa = Math.sin(a);
+          extra.push({ x: b.x, y: b.y, vx: b.vx * ca - b.vy * sa, vy: b.vx * sa + b.vy * ca, trail: [] });
+        }
+        balls.push(...extra);
+      }
+      sparkle.burst(c.x, SHIELD_Y, colors.ok, 14, 90);
+      SFX.play("coin", 1.2);
+      return false;
+    });
+  }
+
+  // Farbe eines Kristalls: Glas je Reihe blau/grün/violett, Gold, Metall grau.
+  function brickColor(k) {
+    if (k.kind === "gold") return colors.p4;
+    if (k.kind === "metal") return "#a8b0c8";
+    return [colors.p1, colors.p3, colors.p5][k.row % 3];
+  }
+
+  // Zeichnen: Sterne, Kristalle, Kapseln, Funken, Kugeln mit Schweif, Schild, Hinweistext, Zähler.
+  function draw() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    drawStars(ctx, stars, colors.ink, t, 3, VH);
+    for (const k of bricks) drawBrick(k);
+    ctx.font = "800 10px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    for (const c of capsules) {   // Kapsel: leuchtende Pille mit Buchstaben
+      const col = c.kind === "+" ? colors.bad : c.kind === "D" ? colors.p5 : c.kind === "L" ? colors.p1 : colors.ok;
+      glow(ctx, col, 10);
+      gradRect(ctx, c.x - 13, c.y - 7, 26, 14, col, 7);
+      glow(ctx);
+      ctx.fillStyle = "#fff"; ctx.fillText(c.kind, c.x, c.y + 0.5);
+    }
+    sparkle.draw(ctx);
+    for (const b of balls) {
+      b.trail.forEach(([x, y], i) => { ctx.globalAlpha = (i + 1) / b.trail.length * 0.35; halo(ctx, x, y, BALL_R * 1.6, colors.lamp, 0.8); });
+      ctx.globalAlpha = 1;
+      halo(ctx, b.x, b.y, BALL_R * 3, slowT > 0 ? colors.p1 : colors.lamp, 0.9);
+      orb(ctx, b.x, b.y, BALL_R, "#fff6d0");
+    }
+    drawShield();
+    const msg = mode === "ready" ? (wave > 1 && bricks.length ? "Wand " + wave : "Tippen zum Abschießen")
+      : mode === "lost" ? "Kugel verloren!" : mode === "clear" ? "Wand geschafft!" : mode === "over" ? "Spiel vorbei" : "";
+    if (msg) drawBanner(ctx, msg, VW / 2, VH * 0.62, 18, colors);
+    $("score").textContent = points;
+    $("lives").textContent = lives;
+    $("lives").classList.toggle("low", lives === 1);
+    $("wave").textContent = wave;
+  }
+
+  // Kristall: Edelstein mit Verlauf, Facetten und Lichtschein; angeschlagene harte Kristalle mit Riss.
+  function drawBrick(k) {
+    const col = brickColor(k);
+    glow(ctx, col, k.kind === "metal" ? 0 : 6);
+    gradRect(ctx, k.x, k.y, BW, BH, col, 3);
+    glow(ctx);
+    ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(k.x + 3, k.y + BH - 3); ctx.lineTo(k.x + 9, k.y + 3); ctx.lineTo(k.x + BW - 9, k.y + 3); ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,.25)";
+    ctx.beginPath(); ctx.moveTo(k.x + 9, k.y + 3); ctx.lineTo(k.x + 15, k.y + 3); ctx.lineTo(k.x + 8, k.y + BH - 3); ctx.lineTo(k.x + 3, k.y + BH - 3); ctx.fill();
+    if (k.kind === "metal") {   // Nieten
+      ctx.fillStyle = "rgba(40,45,70,.5)";
+      for (const dx of [5, BW - 5]) { ctx.beginPath(); ctx.arc(k.x + dx, k.y + BH / 2, 1.6, 0, 2 * Math.PI); ctx.fill(); }
+    }
+    if (k.hits < KINDS[k.kind].hits) {   // Riss
+      ctx.strokeStyle = "rgba(20,20,40,.7)"; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(k.x + BW * 0.45, k.y + 1); ctx.lineTo(k.x + BW * 0.55, k.y + BH * 0.5); ctx.lineTo(k.x + BW * 0.4, k.y + BH - 1);
+      if (k.hits < KINDS[k.kind].hits - 1) { ctx.moveTo(k.x + BW * 0.55, k.y + BH * 0.5); ctx.lineTo(k.x + BW * 0.8, k.y + BH * 0.35); }
+      ctx.stroke();
+    }
+  }
+
+  // Energieschild: leuchtender Balken mit Verlauf, an den Enden Emitter-Kugeln.
+  function drawShield() {
+    const w = shieldW(), x = shieldX - w / 2;
+    halo(ctx, shieldX, SHIELD_Y + SHIELD_H / 2, w * 0.7, colors.accent, 0.35);
+    glow(ctx, colors.accent, 14);
+    const g = ctx.createLinearGradient(0, SHIELD_Y, 0, SHIELD_Y + SHIELD_H);
+    g.addColorStop(0, shade(colors.accent, 0.7)); g.addColorStop(0.5, colors.accent); g.addColorStop(1, shade(colors.accent, -0.4));
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.roundRect(x, SHIELD_Y, w, SHIELD_H, SHIELD_H / 2); ctx.fill();
+    glow(ctx);
+    ctx.strokeStyle = "rgba(255,255,255,.6)"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x + 8, SHIELD_Y + 2.5); ctx.lineTo(x + w - 8, SHIELD_Y + 2.5); ctx.stroke();
+    orb(ctx, x + 3, SHIELD_Y + SHIELD_H / 2, 6, wideT > 0 ? colors.ok : "#c8ccff");
+    orb(ctx, x + w - 3, SHIELD_Y + SHIELD_H / 2, 6, wideT > 0 ? colors.ok : "#c8ccff");
+  }
+
+  // Maus/Finger: Schild folgt; Tippen schießt die Kugel ab.
+  cv.addEventListener("pointerdown", (ev) => {
+    if (!playing) return;
+    ev.preventDefault(); $("play").focus();
+    targetX = pointerAt(cv, ev, VW)[0];
+    cv.setPointerCapture(ev.pointerId);
+    launch();
+  });
+  cv.addEventListener("pointermove", (ev) => { if (playing && (ev.pointerType === "mouse" || ev.buttons)) targetX = pointerAt(cv, ev, VW)[0]; });
+  $("play").addEventListener("keydown", (ev) => { if (ev.key === " ") { ev.preventDefault(); if (!ev.repeat) launch(); } });
+  $("fireBtn").addEventListener("pointerdown", (ev) => { ev.preventDefault(); launch(); });
+
+  // Spielende: Schleife anhalten, Ergebnis zeigen.
+  function end() {
+    if (!playing) return;
+    playing = false;
+    loop.stop();
+    draw();
+    UI.finish({
+      title: (timeUp ? "Zeit abgelaufen – " : "Spiel vorbei – ") + points + " Punkte",
+      text: "Bis Wand " + wave + " gekommen. Deine Ergebniszeile:",
+      fields: [levelText(strength), limitText(limit), points + " Punkte", "Wand " + wave],
+      delay: 1200,
+    });
+  }
+})();

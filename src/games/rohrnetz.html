@@ -1,0 +1,182 @@
+@@title Rohrleitung
+@@sub Ein Dreh-Rätsel mit Rohren.
+@@known Net
+@@genre Logik
+@@css
+  /* Raster aus Rohrstücken (SVG je Feld). Ein Tipp dreht das Stück um 90°. Rohre mit Wasser in --accent,
+     trockene in --muted; Quelle als großer Kreis, Abflüsse als kleine Becken (.full = mit Wasser). */
+  .board { display: grid; gap: 2px; width: min(100%, 420px); margin: 0 auto; padding: 2px; background: var(--line); border-radius: 8px; }
+  .board button { aspect-ratio: 1; padding: 0; border: 0; border-radius: 3px; background: var(--cell); touch-action: manipulation; }
+  .board button:disabled { opacity: 1; cursor: default; }
+  .board svg { display: block; width: 100%; height: 100%; transition: transform .12s; }
+  .board .pipe { stroke: var(--muted); stroke-width: 22; stroke-linecap: round; fill: none; }
+  .board .wet .pipe { stroke: var(--accent); }
+  .board .src { fill: var(--accent); stroke: var(--ink); stroke-width: 4; }
+  .board .sink { fill: var(--panel); stroke: var(--muted); stroke-width: 6; }
+  .board .wet .sink { fill: var(--accent-soft); stroke: var(--accent); }
+  .sols .board { width: min(260px, 100%); }
+  /* Aufwertung: Wasser leuchtet, Felder mit leichtem Relief */
+  .board { background: linear-gradient(160deg, var(--line), color-mix(in srgb, var(--accent) 25%, var(--line))); padding: 3px; }
+  .board button { background: linear-gradient(145deg, var(--panel), var(--cell)); }
+  .board .wet .pipe { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 70%, transparent)); }
+  .board .wet .sink { filter: drop-shadow(0 0 5px var(--accent)); }
+  .board .src { filter: drop-shadow(0 0 6px var(--accent)); }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (Feldgröße).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in rohrnetz.txt. -->
+{{levels:4×4 Felder|5×5 Felder|6×6 Felder|7×7 Felder|8×8 Felder}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (5×5 Felder)}}
+@@rules
+        <li>Die Rohrstücke sind verdreht. Ein Tipp auf ein Feld dreht sein Stück um eine Vierteldrehung im Uhrzeigersinn.</li>
+        <li>Ziel: Das Wasser von der <b>Quelle</b> (großer Kreis) soll <b>alle Abflüsse</b> (kleine Becken) erreichen. Rohre mit Wasser werden blau.</li>
+        <li>Jede Drehung zählt. Das Rätsel ist immer lösbar.</li>
+        <li>Wer am schnellsten fertig ist, gewinnt; bei Gleichstand zählen weniger Drehungen.</li>
+@@game
+    <!-- Kopf mit Uhr, Drehungen und gefüllten Abflüssen; darunter das Rohrfeld (per JS erzeugt). -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Drehungen: <b id="moves">0</b> · Abflüsse: <b id="sinks">0</b></div>
+      </div>
+      <div class="board" id="board"></div>
+    </div>
+@@js
+/* ===== Rohrleitung: Logik ===== */
+// Jedes Rohrstück ist eine Bitmaske seiner Öffnungen: oben 1, rechts 2, unten 4, links 8.
+const LEVELS = { 1: 4, 2: 5, 3: 6, 4: 7, 5: 8 };
+const SIDES = [[1, -1, 0], [2, 0, 1], [4, 1, 0], [8, 0, -1]];   // Bit, Zeilenschritt, Spaltenschritt
+const opposite = (bit) => (bit << 2) % 15;                        // 1↔4, 2↔8
+
+// Vierteldrehung im Uhrzeigersinn: oben→rechts→unten→links→oben.
+function rotate(m) { return ((m << 1) | (m >> 3)) & 15; }
+
+/* Rätsel aus dem Codewort: zufälliger Spannbaum über alle Felder, ausgehend von der Quelle nahe der Mitte
+   (jedes Feld hat so genau einen Weg zur Quelle). Abflüsse sind die Enden (Felder mit nur einer Öffnung).
+   Danach wird jedes Stück zufällig gedreht; ist es dabei zufällig schon gelöst, wird neu gedreht. */
+function generate(word, level) {
+  const n = LEVELS[level], rnd = seeded("rohrnetz", word, level), N = n * n;
+  const src = Math.floor(n / 2) * n + Math.floor((n - 1) / 2), pipes = new Array(N).fill(0), seen = new Set([src]), front = [src];
+  while (front.length) {
+    const k = randInt(rnd, front.length), c = front[k], r = Math.floor(c / n), col = c % n;
+    const free = SIDES.filter(([, dr, dc]) => r + dr >= 0 && r + dr < n && col + dc >= 0 && col + dc < n && !seen.has((r + dr) * n + col + dc));
+    if (!free.length) { front.splice(k, 1); continue; }
+    const [bit, dr, dc] = free[randInt(rnd, free.length)], nb = (r + dr) * n + col + dc;
+    pipes[c] |= bit; pipes[nb] |= opposite(bit); seen.add(nb); front.push(nb);
+  }
+  const sinks = pipes.map((m, i) => (i !== src && [1, 2, 4, 8].includes(m) ? i : -1)).filter((i) => i >= 0);
+  for (;;) {
+    const start = pipes.map((m) => { for (let t = randInt(rnd, 4); t > 0; t--) m = rotate(m); return m; });
+    if (!flow(start, n, src).solved(sinks)) return { n, src, sinks, solution: pipes, start };
+  }
+}
+
+// Wasserlauf: alle Felder, die über beidseitig offene Verbindungen mit der Quelle verbunden sind.
+function flow(pipes, n, src) {
+  const wet = new Set([src]), q = [src];
+  while (q.length) {
+    const c = q.shift(), r = Math.floor(c / n), col = c % n;
+    for (const [bit, dr, dc] of SIDES) {
+      const rr = r + dr, cc = col + dc, k = rr * n + cc;
+      if (pipes[c] & bit && rr >= 0 && rr < n && cc >= 0 && cc < n && pipes[k] & opposite(bit) && !wet.has(k)) { wet.add(k); q.push(k); }
+    }
+  }
+  return { wet, solved: (sinks) => sinks.every((s) => wet.has(s)) };
+}
+
+/* Beschreibung für common.js. Ergebniszeile: Stärke | Limit | gelöst/nicht gelöst | n Drehungen.
+   Rangliste: Gelöste zuerst, dann schnellere Zeit, dann weniger Drehungen. */
+const GAME = {
+  id: "rohrnetz",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 4) return null;
+    const level = parseLevel(f[0]), limit = parseLimit(f[1]), s = parseSolved(f[2]), moves = parseCount(f[3], "Drehungen");
+    return level && limit !== null && s && moves !== null ? { level, limit, ...s, moves } : null;
+  },
+  group: (r) => levelText(r.level) + " · " + limitText(r.limit),
+  compare: (a, b) => (b.solved - a.solved) || (a.tenths - b.tenths) || (a.moves - b.moves),
+  columns: ["Zeit", "Drehungen"],
+  cells: (r) => [r.solved ? fmtTenths(r.tenths) : "nicht gelöst", String(r.moves)],
+};
+
+/* ===== Rohrleitung: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  const NS = "http://www.w3.org/2000/svg";
+  // puz: Rätsel; pipes: aktuelle Stellung; cells: die Knöpfe; moves: Drehungen.
+  let puz = null, pipes = [], cells = [], moves = 0, clk = null, playing = false;
+
+  UI.start((p) => {
+    puz = generate(p.word, p.level);
+    pipes = puz.start.slice(); moves = 0;
+    $("moves").textContent = "0";
+    $("meta").textContent = levelText(p.level) + " · " + limitText(p.limit);
+    const b = $("board");
+    b.style.gridTemplateColumns = "repeat(" + puz.n + ", 1fr)";
+    cells = pipes.map((_, i) => {
+      const c = el("button");
+      c.setAttribute("aria-label", "Feld " + (Math.floor(i / puz.n) + 1) + "/" + ((i % puz.n) + 1));
+      c.addEventListener("click", () => turn(i));
+      return c;
+    });
+    b.replaceChildren(...cells);
+    $("sinks").textContent = draw() + "/" + puz.sinks.length;
+    playing = true;
+    clk = UI.clock($("clock"), p.limit, () => end(false));
+  });
+
+  // Ein Rohrstück als SVG (Feld 100 × 100): Linien von der Mitte zu jeder Öffnung, Quelle bzw. Becken in der Mitte.
+  function pipeSvg(m, isSrc, isSink) {
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 100 100");
+    const add = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); svg.appendChild(e); return e; };
+    const ends = { 1: [50, 0], 2: [100, 50], 4: [50, 100], 8: [0, 50] };
+    for (const bit of [1, 2, 4, 8]) if (m & bit) add("line", { class: "pipe", x1: 50, y1: 50, x2: ends[bit][0], y2: ends[bit][1] });
+    if (isSrc) add("circle", { class: "src", cx: 50, cy: 50, r: 24 });
+    if (isSink) add("rect", { class: "sink", x: 31, y: 31, width: 38, height: 38, rx: 8 });
+    return svg;
+  }
+
+  // Alle Felder neu zeichnen und die gefüllten Abflüsse zählen.
+  function draw(state = pipes, btns = cells) {
+    const { wet } = flow(state, puz.n, puz.src);
+    btns.forEach((c, i) => {
+      c.classList.toggle("wet", wet.has(i));
+      c.replaceChildren(pipeSvg(state[i], i === puz.src, puz.sinks.includes(i)));
+    });
+    return puz.sinks.filter((s) => wet.has(s)).length;
+  }
+
+  // Feld i drehen; gelöst, wenn alle Abflüsse Wasser haben.
+  function turn(i) {
+    if (!playing) return;
+    pipes[i] = rotate(pipes[i]);
+    $("moves").textContent = ++moves;
+    const before = Number($("sinks").textContent.split("/")[0]) || 0, full = draw();
+    SFX.play(full > before ? "good" : "tap", 0.9 + 0.1 * full);
+    $("sinks").textContent = full + "/" + puz.sinks.length;
+    if (full === puz.sinks.length) end(true);
+  }
+
+  // Spielende: die ursprüngliche Stellung als Lösung zeigen.
+  function end(solved) {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player;
+    cells.forEach((c) => (c.disabled = true));
+    const box = el("div", "sols"), b = box.appendChild(el("div", "board"));
+    b.style.gridTemplateColumns = "repeat(" + puz.n + ", 1fr)";
+    const btns = puz.solution.map(() => b.appendChild(el("button")));
+    btns.forEach((c) => (c.disabled = true));
+    draw(puz.solution, btns);
+    UI.finish({
+      title: solved ? "Alles fließt in " + fmtTenths(t) + "!" : "Zeit abgelaufen",
+      ok: solved,
+      text: (solved ? "Mit " + moves + " Drehungen. " : "Leider bleiben Abflüsse trocken. ") + "Deine Ergebniszeile:",
+      fields: [levelText(p.level), limitText(p.limit), solvedText(solved, t), moves + " Drehungen"],
+      extra: UI.solution("Lösung", "So lagen die Rohre ursprünglich; gerade Stücke dürfen auch andersherum liegen.", box),
+      delay: solved ? 900 : 400,
+    });
+  }
+})();

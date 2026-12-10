@@ -1,0 +1,221 @@
+@@title Brückenbau
+@@sub Ein Insel-Rätsel.
+@@known Hashiwokakero
+@@genre Logik
+@@css
+  /* Spielfeld als SVG: Wasser (Hintergrund), Brücken (line), Inseln (circle + text).
+     .sel = ausgewählte Insel, .full = Zahl erreicht (grün), .over = zu viele Brücken (rot). */
+  svg.sea { display: block; width: min(100%, 460px); height: auto; margin: 0 auto; border-radius: 10px; background: var(--accent-soft);
+    touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  svg.sea line.br { stroke: var(--ink); stroke-width: 3; stroke-linecap: round; }
+  svg.sea circle { fill: var(--panel); stroke: var(--ink); stroke-width: 2.5; cursor: pointer; }
+  svg.sea circle.sel { fill: var(--lamp); }
+  svg.sea circle.full { stroke: var(--ok); fill: color-mix(in srgb, var(--ok) 18%, var(--panel)); }
+  svg.sea circle.over { stroke: var(--bad); fill: color-mix(in srgb, var(--bad) 18%, var(--panel)); }
+  svg.sea text { fill: var(--ink); font: 700 17px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+  svg.sea.solved line.br { stroke: var(--ok); }
+  .flash { animation: flash .35s; }
+  @keyframes flash { from { box-shadow: 0 0 0 4px var(--bad); } }
+  /* Aufwertung: Meer mit Verlauf, Inseln mit Schatten, Brücken aus Holz */
+  svg.sea { background: radial-gradient(circle at 25% 20%, color-mix(in srgb, var(--accent-2) 30%, var(--cell)), transparent 60%),
+    linear-gradient(160deg, color-mix(in srgb, var(--accent) 22%, var(--cell)), color-mix(in srgb, var(--accent) 38%, var(--well)));
+    box-shadow: inset 0 0 30px color-mix(in srgb, var(--accent) 25%, transparent); }
+  svg.sea line.br { stroke: color-mix(in srgb, var(--p2) 65%, var(--ink)); stroke-width: 4; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .35)); }
+  svg.sea circle { filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .3)); transition: fill .15s, stroke .15s; }
+  svg.sea circle.sel { filter: drop-shadow(0 0 8px var(--lamp)); }
+  svg.sea circle.full { filter: drop-shadow(0 0 5px color-mix(in srgb, var(--ok) 60%, transparent)); }
+  svg.sea.solved line.br { filter: drop-shadow(0 0 4px var(--ok)); }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 5 Min), 2. Spielstärke (Größe und Zahl der Inseln).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in bruecken.txt. -->
+{{levels:7×7 · 8 Inseln|8×8 · 11 Inseln|9×9 · 14 Inseln|10×10 · 18 Inseln|11×11 · 22 Inseln}}
+{{limit:5}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (8×8 · 11 Inseln)}}
+@@rules
+        <li>Verbinde die <b>Inseln</b> mit Brücken. Die Zahl auf einer Insel sagt, wie viele Brücken von ihr ausgehen.</li>
+        <li>Brücken verlaufen nur waagrecht oder senkrecht, dürfen sich nicht kreuzen, und zwischen zwei Inseln gibt es höchstens zwei.</li>
+        <li>Am Ende müssen alle Inseln zusammenhängen.</li>
+        <li>Tippe eine Insel an und dann eine zweite in derselben Reihe oder Spalte: eine Brücke, nochmal: zwei, nochmal: keine.</li>
+        <li>Jede richtige Lösung zählt. Wer am schnellsten fertig ist, gewinnt; sonst zählt, wie viele Inseln stimmen.</li>
+@@game
+    <!-- Kopf mit Uhr und Zahl der fertigen Inseln; darunter das Spielfeld (SVG, per JS gezeichnet). -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Inseln fertig: <b id="ok">0</b></div>
+      </div>
+      <svg class="sea" id="sea"></svg>
+    </div>
+@@js
+/* ===== Brückenbau: Logik ===== */
+/* Inseln liegen auf einem G×G-Raster: { r, c, need }. Brücken: { a, b, n } zwischen den Inseln
+   a und b (Index), n = 1 oder 2. Zwei Brücken kreuzen sich, wenn eine waagrecht und eine
+   senkrecht verläuft und sie sich im Inneren schneiden. */
+const LEVELS = { 1: { g: 7, k: 8 }, 2: { g: 8, k: 11 }, 3: { g: 9, k: 14 }, 4: { g: 10, k: 18 }, 5: { g: 11, k: 22 } };
+
+function crosses(isl, x, y) {
+  const [a, b] = [isl[x.a], isl[x.b]], [c, d] = [isl[y.a], isl[y.b]];
+  const hx = a.r === b.r, hy = c.r === d.r;
+  if (hx === hy) return false;
+  const [h1, h2, v1, v2] = hx ? [a, b, c, d] : [c, d, a, b];
+  const r = h1.r, cl = Math.min(h1.c, h2.c), ch = Math.max(h1.c, h2.c), col = v1.c, rl = Math.min(v1.r, v2.r), rh = Math.max(v1.r, v2.r);
+  return col > cl && col < ch && r > rl && r < rh;
+}
+
+// Nächste Insel von Insel i aus in Richtung (dr, dc), oder -1.
+function neighborIn(isl, g, i, dr, dc) {
+  const at = new Map(isl.map((s, k) => [s.r * g + s.c, k]));
+  for (let r = isl[i].r + dr, c = isl[i].c + dc; r >= 0 && r < g && c >= 0 && c < g; r += dr, c += dc) {
+    if (at.has(r * g + c)) return at.get(r * g + c);
+  }
+  return -1;
+}
+
+/* Rätsel erzeugen: Inseln wie einen Baum wachsen lassen – von einer bestehenden Insel 2–4 Felder
+   in eine Richtung eine neue Insel setzen und mit 1 oder 2 Brücken verbinden (ohne Kreuzung,
+   nicht direkt neben einer anderen Insel). Danach einige Zusatzbrücken für Rundwege. Die Zahl
+   jeder Insel ist die Summe ihrer Brücken. So ist das Rätsel sicher lösbar. */
+function generate(word, level) {
+  const { g, k } = LEVELS[level], rnd = seeded("bruecken", word, level);
+  const DIRS = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+  for (let attempt = 0; ; attempt++) {
+    const isl = [{ r: randInt(rnd, g), c: randInt(rnd, g) }], br = [];
+    const used = new Set([isl[0].r * g + isl[0].c]);     // Felder mit Insel oder Brücke
+    for (let tries = 0; isl.length < k && tries < 4000; tries++) {
+      const i = randInt(rnd, isl.length), [dr, dc] = DIRS[randInt(rnd, 4)], len = 2 + randInt(rnd, 3);
+      const r = isl[i].r + dr * len, c = isl[i].c + dc * len;
+      if (r < 0 || r >= g || c < 0 || c >= g || used.has(r * g + c)) continue;
+      let free = true;
+      for (let s = 1; s < len; s++) if (used.has((isl[i].r + dr * s) * g + isl[i].c + dc * s)) free = false;
+      if (!free || isl.some((s) => Math.abs(s.r - r) + Math.abs(s.c - c) === 1)) continue;
+      isl.push({ r, c });
+      for (let s = 1; s < len; s++) used.add((isl[i].r + dr * s) * g + isl[i].c + dc * s);
+      used.add(r * g + c);
+      br.push({ a: i, b: isl.length - 1, n: 1 + randInt(rnd, 2) });
+    }
+    if (isl.length < k && attempt < 30) continue;
+    // Zusatzbrücken zwischen sichtbaren Nachbarn (ohne Kreuzung, nicht schon verbunden)
+    for (let i = 0; i < isl.length; i++) for (const [dr, dc] of DIRS.slice(0, 2)) {
+      const j = neighborIn(isl, g, i, dr, dc);
+      if (j < 0 || rnd() > 0.3 || br.some((x) => (x.a === i && x.b === j) || (x.a === j && x.b === i))) continue;
+      const nb = { a: i, b: j, n: 1 };
+      if (!br.some((x) => crosses(isl, x, nb))) br.push(nb);
+    }
+    for (const s of isl) s.need = 0;
+    for (const x of br) { isl[x.a].need += x.n; isl[x.b].need += x.n; }
+    return { g, isl, sol: br };
+  }
+}
+
+// Zahl der Brücken an jeder Insel und ob alles zusammenhängt.
+function evaluate(isl, br) {
+  const deg = isl.map(() => 0), adj = isl.map(() => []);
+  for (const x of br) { deg[x.a] += x.n; deg[x.b] += x.n; adj[x.a].push(x.b); adj[x.b].push(x.a); }
+  const seen = new Set([0]), q = [0];
+  while (q.length) for (const j of adj[q.pop()]) if (!seen.has(j)) { seen.add(j); q.push(j); }
+  const full = isl.filter((s, i) => deg[i] === s.need).length;
+  return { deg, full, solved: full === isl.length && seen.size === isl.length };
+}
+
+const GAME = {
+  id: "bruecken",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 4) return null;
+    const level = parseLevel(f[0]), limit = parseLimit(f[1]), s = parseSolved(f[2]), ok = parseRatio(f[3], "Inseln");
+    return level && limit !== null && s && ok ? { level, limit, ...s, right: ok[0], total: ok[1] } : null;
+  },
+  group: (r) => levelText(r.level) + " · " + limitText(r.limit),
+  compare: (a, b) => (b.solved - a.solved) || (a.solved ? a.tenths - b.tenths : b.right - a.right),
+  columns: ["Zeit", "Inseln"],
+  cells: (r) => [r.solved ? fmtTenths(r.tenths) : "nicht gelöst", r.right + "/" + r.total],
+};
+
+/* ===== Brückenbau: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  const SVGNS = "http://www.w3.org/2000/svg", CELL = 44;
+  // puz: Rätsel; bridges: gebaute Brücken; sel: ausgewählte Insel (oder -1).
+  let puz = null, bridges = [], sel = -1, clk = null, playing = false;
+
+  const svgEl = (tag, attrs) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+  const pos = (s) => [s.c * CELL + CELL / 2, s.r * CELL + CELL / 2];
+
+  // Spielfeld zeichnen: erst die Brücken (doppelte als zwei parallele Linien), dann die Inseln.
+  function draw(svg, br, interactive) {
+    const { g, isl } = puz, ev = evaluate(isl, br);
+    svg.setAttribute("viewBox", "0 0 " + g * CELL + " " + g * CELL);
+    svg.replaceChildren();
+    for (const x of br) {
+      const [x1, y1] = pos(isl[x.a]), [x2, y2] = pos(isl[x.b]), hor = y1 === y2;
+      for (const o of x.n === 2 ? [-4, 4] : [0]) {
+        svg.appendChild(svgEl("line", { class: "br", x1: x1 + (hor ? 0 : o), y1: y1 + (hor ? o : 0), x2: x2 + (hor ? 0 : o), y2: y2 + (hor ? o : 0) }));
+      }
+    }
+    isl.forEach((s, i) => {
+      const [x, y] = pos(s);
+      const cls = i === sel ? "sel" : ev.deg[i] === s.need ? "full" : ev.deg[i] > s.need ? "over" : "";
+      const c = svg.appendChild(svgEl("circle", { cx: x, cy: y, r: CELL * 0.38, class: cls }));
+      if (interactive) c.addEventListener("click", () => tap(i));
+      svg.appendChild(svgEl("text", { x, y })).textContent = s.need;
+    });
+    return ev;
+  }
+
+  // Start: Rätsel erzeugen und zeichnen, Uhr starten.
+  UI.start((p) => {
+    puz = generate(p.word, p.level);
+    bridges = []; sel = -1;
+    $("meta").textContent = levelText(p.level) + " · " + limitText(p.limit);
+    $("sea").classList.remove("solved");
+    render();
+    playing = true;
+    clk = UI.clock($("clock"), p.limit, () => end(false));
+  });
+
+  function render() {
+    const ev = draw($("sea"), bridges, true);
+    $("ok").textContent = ev.full + "/" + puz.isl.length;
+    return ev;
+  }
+
+  // Insel antippen: erste Insel auswählen; zweite Insel in gleicher Reihe/Spalte (ohne Insel dazwischen)
+  // schaltet die Brücke 0 → 1 → 2 → 0. Eine neue Brücke, die eine andere kreuzen würde, wird abgelehnt.
+  function tap(i) {
+    if (!playing) return;
+    if (sel < 0 || sel === i) { sel = sel === i ? -1 : i; SFX.play("tap"); render(); return; }
+    const a = sel, b = i, A = puz.isl[a], B = puz.isl[b];
+    sel = -1;
+    const dr = Math.sign(B.r - A.r), dc = Math.sign(B.c - A.c);
+    if ((A.r !== B.r && A.c !== B.c) || neighborIn(puz.isl, puz.g, a, dr, dc) !== b) { sel = b; render(); return; }
+    const k = bridges.findIndex((x) => (x.a === a && x.b === b) || (x.a === b && x.b === a));
+    if (k < 0) {
+      const nb = { a, b, n: 1 };
+      if (bridges.some((x) => crosses(puz.isl, x, nb))) { flash(); SFX.play("bad"); render(); return; }
+      bridges.push(nb); SFX.play("thud", 1.6);
+    } else if (bridges[k].n === 1) { bridges[k].n = 2; SFX.play("thud", 1.9); }
+    else { bridges.splice(k, 1); SFX.play("drop"); }
+    if (render().solved) end(true);
+  }
+
+  function flash() { const s = $("sea"); s.classList.remove("flash"); void s.offsetWidth; s.classList.add("flash"); }
+
+  // Spielende: bei Zeitablauf eine mögliche Lösung zeigen.
+  function end(solved) {
+    if (!playing) return;
+    playing = false;
+    sel = -1;
+    const t = clk.stop(), p = UI.player, ev = render();
+    if (solved) $("sea").classList.add("solved");
+    const sol = svgEl("svg", { class: "sea solved" });
+    draw(sol, puz.sol, false);
+    UI.finish({
+      title: solved ? "Alle Inseln verbunden – " + fmtTenths(t) + "!" : "Zeit abgelaufen",
+      ok: solved,
+      text: (solved ? "" : ev.full + " von " + puz.isl.length + " Inseln stimmen. ") + "Deine Ergebniszeile:",
+      fields: [levelText(p.level), limitText(p.limit), solvedText(solved, t), ev.full + "/" + puz.isl.length + " Inseln"],
+      extra: solved ? null : UI.solution("Eine Lösung", "Es kann weitere richtige Lösungen geben.", sol),
+      delay: solved ? 1000 : 400,
+    });
+  }
+})();

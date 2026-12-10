@@ -1,0 +1,253 @@
+@@title Wortsuche
+@@sub Ein Buchstabenrätsel.
+@@known Suchsel
+@@genre Wort
+@@css
+  /* Buchstabenraster; .sel = gerade markiert (Ziehen/Antippen), .found = gefundenes Wort,
+     .miss = nach dem Spiel: nicht gefunden. Darunter die Wortliste; .got = gefunden (durchgestrichen). */
+  .theme { text-align: center; font-weight: 700; margin: 0 0 10px; }
+  .grid { display: grid; max-width: 480px; margin: 0 auto; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--cell); touch-action: none; user-select: none; -webkit-user-select: none; }
+  .grid div { aspect-ratio: 1; display: flex; align-items: center; justify-content: center;
+    font: 700 clamp(.8rem, 3.6vw, 1.15rem)/1 ui-monospace, Consolas, monospace; }
+  .grid .found { background: var(--accent-soft); color: var(--accent); }
+  .grid .sel { background: var(--lamp); color: #1f2328; }
+  .grid .miss { background: color-mix(in srgb, var(--bad) 20%, transparent); color: var(--bad); }
+  .words span.miss { color: var(--bad); }
+  .words { display: flex; flex-wrap: wrap; gap: 6px 10px; justify-content: center; margin-top: 12px; }
+  .words span { font-weight: 600; letter-spacing: .04em; }
+  .words span.got { text-decoration: line-through; color: var(--muted); font-weight: 400; }
+  /* Aufwertung: Markierung leuchtet, gefundene Wörter farbig */
+  .grid { background: linear-gradient(160deg, var(--panel), var(--cell)); box-shadow: inset 0 2px 6px rgba(0, 0, 0, .05); }
+  .grid div { border-radius: 6px; transition: background .12s, color .12s; }
+  .grid .found { background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 28%, var(--panel)), color-mix(in srgb, var(--accent-2) 28%, var(--panel))); }
+  .grid .sel { box-shadow: 0 0 10px var(--lamp); }
+  .words span { padding: 1px 6px; border-radius: 6px; }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 4 Min), 2. Spielstärke, 3. Satz, ab 4. Anzahl Wörter.
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in wortsuche.txt. -->
+{{levels:9×9 · 6 Wörter · → ↓|11×11 · 8 Wörter · auch schräg|12×12 · 10 Wörter · auch rückwärts|13×13 · 11 Wörter · auch rückwärts|14×14 · 12 Wörter · auch rückwärts}}
+{{limit:4}}
+{{set:Wörter|je nach Spielstärke (6, 8, 10, 11 oder 12)|begriffe_eigene.txt}}
+{{example:Kaf5fe2e010|Zeitlimit 5 Minuten, Stärke 2 (11×11 · auch schräg), 10 Wörter aus einem Standardthema}}
+@@rules
+        <li>Im Buchstabenfeld stecken Wörter zu einem Thema, die Liste steht darunter.</li>
+        <li>Markiere ein Wort, indem du vom ersten zum letzten Buchstaben ziehst – oder tippe erst den ersten und dann den letzten Buchstaben an.</li>
+        <li>Wer zuerst alle Wörter findet, gewinnt. Läuft die Zeit ab, zählt die Zahl der gefundenen Wörter.</li>
+@@game
+    <!-- Kopf mit Uhr und gefundenen Wörtern; darunter Thema, Raster und Wortliste (per JS erzeugt). -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Gefunden: <b id="found">0</b></div>
+      </div>
+      <p class="theme" id="theme"></p>
+      <div class="grid" id="grid"></div>
+      <div class="words" id="words"></div>
+    </div>
+@@js
+{{include:terms.js}}
+{{include:wordsource.js}}
+
+/* ===== Wortsuche: Logik ===== */
+// Themen aus src/data/begriffe.txt bzw. begriffe_eigene.txt; nur Begriffe aus einem Wort passen ins Raster.
+// Liefert [{ name, words }, …] ohne doppelte Wörter.
+function themesFrom(terms) {
+  const map = new Map();
+  for (const [topic, term] of terms) {
+    if (!/^[A-ZÄÖÜ]+$/.test(term)) continue;
+    if (!map.has(topic)) map.set(topic, []);
+    if (!map.get(topic).includes(term)) map.get(topic).push(term);
+  }
+  return [...map].map(([name, words]) => ({ name, words }));
+}
+const THEMES = themesFrom(parseTermText({{text:begriffe.txt}}));
+const OWN_THEMES = themesFrom(parseTermText({{text:begriffe_eigene.txt}}));
+// Alle eigenen Wörter zusammen (ohne Doppelte); MAX_WORDS: höchstens so viele Wörter je Raster.
+const OWN_WORDS = [...new Set(OWN_THEMES.flatMap((t) => t.words))];
+const MAX_WORDS = 12;
+// Schreibrichtungen [Zeile, Spalte]: zuerst → und ↓, dann schräg, dann rückwärts.
+// Die Spielstärke legt fest, wie viele davon (dirs) erlaubt sind.
+const ALL_DIRS = [[0, 1], [1, 0], [1, 1], [-1, 1], [0, -1], [-1, 0], [-1, -1], [1, -1]];
+// Spielstärke → Kantenlänge n, Standardanzahl Wörter, Zahl der erlaubten Richtungen.
+const LEVELS = { 1: { n: 9, count: 6, dirs: 2 }, 2: { n: 11, count: 8, dirs: 4 }, 3: { n: 12, count: 10, dirs: 8 },
+                 4: { n: 13, count: 11, dirs: 8 }, 5: { n: 14, count: 12, dirs: 8 } };
+// Füllbuchstaben ungefähr nach ihrer Häufigkeit im Deutschen (E oft, J selten), damit
+// die Füllung wie normaler Text aussieht und Wörter nicht herausstechen.
+const FILL = "EEEEEEEENNNNNIIIIISSSSSRRRRRAAAAATTTTTDDDDHHHHUUUULLLCCCGGGMMMOOOBBWWFFKKZPVÄÖÜJ";
+
+// Satz und Anzahl aus dem Codewort, ohne Angabe je Spielstärke (siehe wordSource); liefert { tag, own, count } oder einen Fehlertext.
+function wordSetSource(word, level) {
+  const n = LEVELS[level].n, ownFit = OWN_WORDS.filter((w) => w.length <= n).length;
+  const s = wordSource(word, MAX_WORDS, Math.min(MAX_WORDS, ownFit), LEVELS[level].count, "Wörter mit bis zu " + n + " Buchstaben", "begriffe_eigene.txt");
+  if (typeof s === "string") return s;
+  return { tag: s.own ? contentTag(OWN_THEMES) : "Standard", own: s.own, count: s.count };
+}
+
+// Standard: ein Thema mit genug passenden Wörtern; eigene: alle eigenen Wörter zusammen.
+function generate(word, level, src) {
+  const { n, dirs } = LEVELS[level], count = src.count, rnd = seeded("wortsuche", word, level, src.tag);
+  let theme;
+  if (src.own) {
+    theme = { name: OWN_THEMES.length === 1 ? OWN_THEMES[0].name : "Eigene Begriffe", words: OWN_WORDS };
+  } else {
+    const fit = THEMES.filter((t) => t.words.filter((w) => w.length <= n).length >= count);
+    const pool = fit.length ? fit : THEMES;
+    theme = pool[randInt(rnd, pool.length)];
+  }
+  // Wörter einzeln platzieren: zufällige Richtung und Startfeld, bis zu 300 Versuche je Wort.
+  // Kreuzungen sind erlaubt, wenn der Buchstabe übereinstimmt. where[w] = Zellen des Wortes.
+  const grid = new Array(n * n).fill("");
+  const placed = [], where = {};
+  for (const w of shuffle(theme.words.filter((x) => x.length <= n), rnd)) {
+    if (placed.length >= count) break;
+    for (let tries = 0; tries < 300; tries++) {
+      const [dr, dc] = ALL_DIRS[randInt(rnd, dirs)];
+      const r0 = randInt(rnd, n), c0 = randInt(rnd, n);
+      const re = r0 + dr * (w.length - 1), ce = c0 + dc * (w.length - 1);
+      if (re < 0 || re >= n || ce < 0 || ce >= n) continue;
+      const idx = [...w].map((_, k) => (r0 + dr * k) * n + c0 + dc * k);
+      if (idx.some((j, k) => grid[j] && grid[j] !== w[k])) continue;
+      idx.forEach((j, k) => (grid[j] = w[k]));
+      placed.push(w);
+      where[w] = idx;
+      break;
+    }
+  }
+  // Übrige Zellen mit Füllbuchstaben auffüllen; Wortliste alphabetisch.
+  for (let j = 0; j < grid.length; j++) if (!grid[j]) grid[j] = FILL[randInt(rnd, FILL.length)];
+  placed.sort();
+  return { n, theme: theme.name, grid, words: placed, where };
+}
+
+// Zellen auf der Geraden von a nach b (waagrecht, senkrecht oder diagonal), sonst null.
+function lineCells(a, b, n) {
+  const ra = Math.floor(a / n), ca = a % n, rb = Math.floor(b / n), cb = b % n;
+  const dr = Math.sign(rb - ra), dc = Math.sign(cb - ca), len = Math.max(Math.abs(rb - ra), Math.abs(cb - ca));
+  if (ra !== rb && ca !== cb && Math.abs(rb - ra) !== Math.abs(cb - ca)) return null;
+  return Array.from({ length: len + 1 }, (_, k) => (ra + dr * k) * n + ca + dc * k);
+}
+
+/* Beschreibung für common.js. Ergebniszeile: Stärke | <n> Wörter <Satz> | Limit | x/y Wörter | Zeit.
+   Rangliste: mehr gefundene Wörter zuerst, dann kürzere Zeit. */
+const GAME = {
+  id: "wortsuche",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 5) return null;
+    const level = parseLevel(f[0]), set = /^(\d+) Wörter (Standard|Datei [0-9A-Z]{4})$/.exec(f[1]), limit = parseLimit(f[2]);
+    const got = parseRatio(f[3], "Wörter"), tenths = parseTenths(f[4]);
+    return level && set && limit !== null && got && tenths !== null
+      ? { level, count: Number(set[1]), set: set[2], limit, found: got[0], total: got[1], tenths } : null;
+  },
+  group: (r) => levelText(r.level) + " · " + r.count + " Wörter " + r.set + " · " + limitText(r.limit),
+  compare: (a, b) => (b.found - a.found) || (a.tenths - b.tenths),
+  columns: ["Wörter", "Zeit"],
+  cells: (r) => [r.found + "/" + r.total, fmtTenths(r.tenths)],
+};
+
+/* ===== Wortsuche: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  const gridEl = $("grid");
+  let puz = null, cells = [], wordEls = new Map(), found = new Set(), tag = "", clk = null, playing = false;
+  // Markieren geht auf zwei Arten: Ziehen von Anfang bis Ende (dragFrom = Startzelle) oder
+  // zwei einzelne Tipps (pending = erste angetippte Zelle, wartet auf die zweite).
+  let dragFrom = null, pending = null;
+
+  // Start: Satz aus dem Codewort, Raster erzeugen und anzeigen, Uhr starten.
+  UI.start((p) => {
+    const src = wordSetSource(p.word, p.level);
+    if (typeof src === "string") return src;
+    tag = src.count + " Wörter " + src.tag;
+    puz = generate(p.word, p.level, src);
+    found = new Set();
+    $("found").textContent = "0/" + puz.words.length;
+    $("meta").textContent = levelText(p.level) + " · " + tag + " · " + limitText(p.limit);
+    $("theme").textContent = "Thema: " + puz.theme;
+    gridEl.replaceChildren();
+    gridEl.style.gridTemplateColumns = "repeat(" + puz.n + ", 1fr)";
+    cells = puz.grid.map((ch) => gridEl.appendChild(el("div", "", ch)));
+    const wl = $("words");
+    wl.replaceChildren();
+    wordEls = new Map(puz.words.map((w) => [w, wl.appendChild(el("span", "", w))]));
+    dragFrom = pending = null;
+    playing = true;
+    clk = UI.clock($("clock"), p.limit, () => end(false));
+  });
+
+  // Zellennummer unter dem Zeiger; null außerhalb des Rasters.
+  function cellAt(ev) {
+    const b = gridEl.getBoundingClientRect(), n = puz.n;
+    const c = Math.floor(((ev.clientX - b.left) / b.width) * n), r = Math.floor(((ev.clientY - b.top) / b.height) * n);
+    return r >= 0 && r < n && c >= 0 && c < n ? r * n + c : null;
+  }
+
+  // Zellen der Liste als markiert anzeigen (null = Markierung entfernen).
+  function mark(list) { cells.forEach((c, i) => c.classList.toggle("sel", !!list && list.includes(i))); }
+
+  // Markierung von a nach b prüfen: ergibt sie (vorwärts oder rückwärts) ein noch nicht gefundenes Wort?
+  function attempt(a, b) {
+    const line = lineCells(a, b, puz.n);
+    mark(null);
+    if (!line) return;
+    const s = line.map((i) => puz.grid[i]).join(""), r = [...s].reverse().join("");
+    const w = puz.words.find((x) => !found.has(x) && (x === s || x === r));
+    if (!w) { if (line.length > 1) SFX.play("bad"); return; }
+    found.add(w);
+    SFX.play("coin", 0.9 + 0.08 * found.size);
+    line.forEach((i) => cells[i].classList.add("found"));
+    wordEls.get(w).classList.add("got");
+    $("found").textContent = found.size + "/" + puz.words.length;
+    if (found.size === puz.words.length) end(true);
+  }
+
+  // Zeiger runter: zweiter Tipp → prüfen; sonst Beginn einer Markierung.
+  gridEl.addEventListener("pointerdown", (ev) => {
+    if (!playing) return;
+    const c = cellAt(ev);
+    if (c === null) return;
+    ev.preventDefault();
+    if (pending !== null && pending !== c) { const a = pending; pending = null; return attempt(a, c); }
+    pending = null;
+    dragFrom = c;
+    gridEl.setPointerCapture(ev.pointerId);
+    mark([c]);
+  });
+  gridEl.addEventListener("pointermove", (ev) => {
+    if (dragFrom === null) return;
+    const c = cellAt(ev);
+    if (c !== null) mark(lineCells(dragFrom, c, puz.n) || [dragFrom]);
+  });
+  gridEl.addEventListener("pointerup", (ev) => {
+    if (dragFrom === null) return;
+    const a = dragFrom, c = cellAt(ev);
+    dragFrom = null;
+    if (c === null || c === a) { pending = a; mark([a]); return; }   // angetippt: auf zweiten Tipp warten
+    attempt(a, c);
+  });
+  gridEl.addEventListener("pointercancel", () => { dragFrom = null; mark(null); });
+
+  // Spielende: Raster und Wortliste kopieren und nicht gefundene Wörter darin rot markieren.
+  function end(solved) {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player;
+    mark(null);
+    const g = gridEl.cloneNode(true), wl = $("words").cloneNode(true);
+    g.removeAttribute("id"); wl.removeAttribute("id");
+    puz.words.forEach((w, k) => {
+      if (found.has(w)) return;
+      for (const i of puz.where[w]) g.children[i].classList.add("miss");
+      wl.children[k].classList.add("miss");
+    });
+    UI.finish({
+      title: solved ? "Alle Wörter in " + fmtTenths(t) + "!" : "Zeit abgelaufen",
+      ok: solved,
+      text: (solved ? "" : found.size + " von " + puz.words.length + " Wörtern gefunden. ") + "Deine Ergebniszeile:",
+      fields: [levelText(p.level), tag, limitText(p.limit), found.size + "/" + puz.words.length + " Wörter", fmtTenths(t)],
+      extra: UI.solution("Lösung", solved ? "Thema: " + puz.theme : "Thema: " + puz.theme + " · rot: nicht gefunden", g, wl),
+      delay: solved ? 1000 : 400,
+    });
+  }
+})();

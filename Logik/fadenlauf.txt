@@ -1,0 +1,44 @@
+Fadenlauf – Ein Pfad-Rätsel.
+Genre: Logik
+Datei: Logik/fadenlauf.html
+
+Codewort
+  Alle Zeichen erlaubt (z. B. „K@f-2!fe#5e“); gezählt werden nur Buchstaben a–z und Ziffern,
+  alle anderen Zeichen (auch Leerzeichen, Umlaute, ß) fallen weg. Groß- und Kleinschreibung ist egal.
+  Gleiches Codewort = gleiches Spiel für alle, also für jede Runde ein neues Wort nehmen.
+  Die Ziffern legen die Einstellungen fest. Sie dürfen irgendwo im Wort stehen
+  und werden der Reihe nach gelesen:
+
+  1. Ziffer: Zeitlimit in Minuten
+       0 = ohne Zeitlimit
+       1–9 = so viele Minuten
+       ohne Ziffer: 3 Minuten
+  2. Ziffer: Spielstärke
+       1 = 6×6 Felder · 8 Zahlen
+       2 = 7×7 Felder · 10 Zahlen
+       3 = 8×8 Felder · 12 Zahlen
+       4 = 9×9 Felder · 14 Zahlen
+       5 = 10×10 Felder · 16 Zahlen
+       0 = 1
+       größere Ziffer: 5
+       ohne Ziffer: 3
+  Weitere Ziffern werden nicht ausgewertet.
+
+Beispiel
+  Kaf5fe2e = Zeitlimit 5 Minuten, Stärke 2 (7×7 Felder · 10 Zahlen)
+
+Dauerbetrieb
+  Aufruf mit „?dauer“, z. B. fadenlauf.html?dauer – nach dem Ergebnis führt der Knopf
+  „Nächstes Spiel“ zurück zur Startseite (Name geleert, Codewort bleibt).
+  Ohne „?dauer“ endet das Spiel wie gewohnt mit dem Ergebnis.
+
+Aufruf aus dem Terminal (im Projektordner P999.01_Games)
+  Windows und Linux mit Python (unter Linux python3 statt py):
+    py start.py fadenlauf
+    py start.py fadenlauf --dauer
+  Linux mit Bash, im Standardbrowser öffnen:
+    xdg-open Logik/fadenlauf.html
+  Linux mit Bash, Dauerbetrieb (xdg-open kennt kein „?dauer“, darum den Browser direkt mit file://-Adresse):
+    firefox "file://$PWD/Logik/fadenlauf.html?dauer"
+  (google-chrome stürzt unter Ubuntu 26.04/GNOME 50 beim Start ab – fehlende GNOME-Einstellung
+  „antialiasing“ –, unabhängig vom Spiel; darum hier Firefox.)

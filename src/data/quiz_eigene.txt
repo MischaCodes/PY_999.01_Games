@@ -1,0 +1,14 @@
+# Eigene Quizfragen für quiz.html
+#
+# Gleiches Format wie quiz.txt:  Frage | richtige Antwort | falsch | falsch | falsch
+#   Die richtige Antwort steht immer an zweiter Stelle; 1 bis 4 falsche Antworten.
+# Zeilen mit # am Anfang und Leerzeilen werden übergangen.
+#
+# Gespielt werden sie über das Codewort: 3. Ziffer 1 = Fragen aus dieser Datei, 0 = aus quiz.txt;
+# die Ziffern danach = Anzahl (siehe <spiel>.txt im Ordner des Genres).
+# Nach Änderungen neu bauen:
+#   python3 build.py quiz
+#
+# Beispiele (zum Verwenden das # entfernen):
+# In welchem Jahr wurde unsere Abteilung gegründet? | 2014 | 2009 | 2017 | 2020
+# Wie heißt unser Besprechungsraum im 3. Stock? | Matterhorn | Zugspitze | Brocken

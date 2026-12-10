@@ -1,0 +1,177 @@
+@@title Lichterfeld
+@@sub Ein Schalt-Rätsel.
+@@known Lights Out
+@@genre Logik
+@@css
+  /* Spielfeld: Raster aus Lichtknöpfen; .on = Licht an (leuchtet in --lamp).
+     .sols: Lösungen nach dem Spiel als kleine Felder, .tap = dieses Feld antippen (Punkt). */
+  .board { display: grid; gap: 6px; max-width: 400px; margin: 0 auto; }
+  .light { aspect-ratio: 1; padding: 0; border-radius: 10px; background: var(--well); touch-action: manipulation; transition: background .12s, box-shadow .12s; }
+  .light.on { background: var(--lamp); border-color: var(--lamp); box-shadow: 0 0 14px var(--lamp); }
+  .sols { display: flex; flex-wrap: wrap; gap: 14px 20px; justify-content: center; }
+  .sols .board { width: min(200px, 100%); gap: 4px; margin: 0; }
+  .sols .light { display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 6px; box-shadow: none; }
+  .sols .light.tap::after { content: ""; width: 42%; height: 42%; border-radius: 50%; background: var(--accent); }
+  /* Aufwertung: Glaslampen – aus: dunkles Glas, an: glühend */
+  .light { background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--panel) 70%, transparent), var(--well) 70%);
+    box-shadow: inset 0 -3px 6px rgba(0, 0, 0, .12), 0 1px 2px rgba(0, 0, 0, .1); }
+  .light.on { background: radial-gradient(circle at 35% 30%, #fffbe0, var(--lamp) 55%, color-mix(in srgb, var(--lamp) 70%, #a06000));
+    box-shadow: 0 0 18px var(--lamp), 0 0 4px var(--lamp), inset 0 -3px 6px rgba(160, 90, 0, .3); }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (Feldgröße).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in lichter.txt. -->
+{{levels:4×4 Felder|5×5 Felder|6×6 Felder|7×7 Felder|8×8 Felder}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (5×5 Felder)}}
+@@rules
+        <li>Ein Tipp auf ein Feld schaltet dieses Feld <b>und seine vier Nachbarn</b> um: an wird aus, aus wird an.</li>
+        <li>Ziel: alle Lichter aus. Das Rätsel ist immer lösbar.</li>
+        <li>„Von vorn“ stellt das Startfeld wieder her und zählt als <b>Rücksetzer</b>; die Uhr und die Zahl der Schaltungen laufen weiter.</li>
+        <li>Wer am schnellsten fertig ist, gewinnt; bei Gleichstand zählen weniger Schaltungen, danach weniger Rücksetzer.</li>
+@@game
+    <!-- Kopf mit Uhr, Schaltungen und Rücksetzern; darunter das Lichterfeld (per JS erzeugt)
+         und „Von vorn“ (setzt auf die Startstellung zurück). -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Schaltungen: <b id="moves">0</b> · Rücksetzer: <b id="backs">0</b></div>
+      </div>
+      <div class="board" id="board"></div>
+      <div class="row"><button id="resetBtn">Von vorn</button></div>
+    </div>
+@@js
+/* ===== Lichterfeld: Logik ===== */
+// Spielstärke → Kantenlänge n und Zahl k der Schaltungen beim Erzeugen (bestimmt die Schwierigkeit).
+const LEVELS = { 1: { n: 4, k: 4 }, 2: { n: 5, k: 7 }, 3: { n: 6, k: 10 }, 4: { n: 7, k: 13 }, 5: { n: 8, k: 16 } };
+
+// Feld i drücken: es selbst und seine 4 Nachbarn wechseln zwischen an (1) und aus (0).
+function press(b, n, i) {
+  const r = Math.floor(i / n), c = i % n;
+  for (const [dr, dc] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const rr = r + dr, cc = c + dc;
+    if (rr >= 0 && rr < n && cc >= 0 && cc < n) b[rr * n + cc] ^= 1;
+  }
+}
+
+// Vom dunklen Feld aus k verschiedene Felder schalten – so ist das Rätsel sicher lösbar.
+function generate(word, level) {
+  const { n, k } = LEVELS[level], rnd = seeded("lichter", word, level);
+  // Wiederholen, falls sich die Schaltungen zufällig gegenseitig aufheben (alles dunkel).
+  for (;;) {
+    const b = new Array(n * n).fill(0);
+    for (const i of shuffle([...Array(n * n).keys()], rnd).slice(0, k)) press(b, n, i);
+    if (b.some((v) => v)) return { n, board: b };
+  }
+}
+
+// Alle Lösungen (Mengen zu drückender Felder): erste Reihe frei wählen, jede weitere Reihe
+// löscht die Lichter der Reihe darüber; Lösung, wenn danach alles dunkel ist. Kürzeste zuerst.
+// (2^n Möglichkeiten für die erste Reihe; danach ist alles erzwungen.)
+function solutions(board, n) {
+  const out = [];
+  for (let m = 0; m < 1 << n; m++) {
+    const b = board.slice(), taps = [];
+    const tap = (i) => { press(b, n, i); taps.push(i); };
+    for (let c = 0; c < n; c++) if (m & (1 << c)) tap(c);
+    for (let r = 1; r < n; r++) for (let c = 0; c < n; c++) if (b[(r - 1) * n + c]) tap(r * n + c);
+    if (!b.some((v) => v)) out.push(taps);
+  }
+  return out.sort((a, b) => a.length - b.length);
+}
+
+/* Beschreibung für common.js. Ergebniszeile: Stärke | Limit | gelöst/nicht gelöst | n Schaltungen | n Rücksetzer.
+   Rangliste: Gelöste zuerst, dann schnellere Zeit, dann weniger Schaltungen, dann weniger Rücksetzer. */
+const GAME = {
+  id: "lichter",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 5) return null;
+    const level = parseLevel(f[0]), limit = parseLimit(f[1]), s = parseSolved(f[2]), moves = parseCount(f[3], "Schaltungen");
+    const backs = parseCount(f[4], "Rücksetzer");
+    return level && limit !== null && s && moves !== null && backs !== null ? { level, limit, ...s, moves, backs } : null;
+  },
+  group: (r) => levelText(r.level) + " · " + limitText(r.limit),
+  compare: (a, b) => (b.solved - a.solved) || (a.tenths - b.tenths) || (a.moves - b.moves) || (a.backs - b.backs),
+  columns: ["Zeit", "Schaltungen", "Rücksetzer"],
+  cells: (r) => [r.solved ? fmtTenths(r.tenths) : "nicht gelöst", String(r.moves), String(r.backs)],
+};
+
+/* ===== Lichterfeld: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // board: aktuelle Lichter; cells: die Knöpfe; moves: Schaltungen; backs: „Von vorn“-Klicks.
+  let puz = null, board = [], cells = [], clk = null, moves = 0, backs = 0, playing = false;
+
+  // Start: Rätsel erzeugen, Knöpfe aufbauen, Uhr starten.
+  UI.start((p) => {
+    puz = generate(p.word, p.level);
+    board = puz.board.slice();
+    moves = 0; backs = 0;
+    $("moves").textContent = "0"; $("backs").textContent = "0";
+    $("meta").textContent = levelText(p.level) + " · " + limitText(p.limit);
+    const b = $("board");
+    b.replaceChildren();
+    b.style.gridTemplateColumns = "repeat(" + puz.n + ", 1fr)";
+    cells = board.map((_, i) => {
+      const c = el("button", "light");
+      c.setAttribute("aria-label", "Feld " + (Math.floor(i / puz.n) + 1) + "/" + ((i % puz.n) + 1));
+      c.addEventListener("click", () => tap(i));
+      b.appendChild(c);
+      return c;
+    });
+    draw();
+    playing = true;
+    clk = UI.clock($("clock"), p.limit, () => end(false));
+  });
+
+  // Lichter anzeigen (aria-pressed für Screenreader).
+  function draw() {
+    cells.forEach((c, i) => {
+      c.classList.toggle("on", !!board[i]);
+      c.setAttribute("aria-pressed", board[i] ? "true" : "false");
+    });
+  }
+
+  // Klick auf Feld i: schalten, zählen; gelöst, wenn alle Lichter aus sind.
+  function tap(i) {
+    if (!playing) return;
+    press(board, puz.n, i);
+    $("moves").textContent = ++moves;
+    draw();
+    SFX.play(board[i] ? "pop" : "drop", 0.8 + 0.6 * (1 - board.filter(Boolean).length / board.length));
+    if (!board.some((v) => v)) end(true);
+  }
+
+  // Zählt nur, wenn sich seit dem Start etwas geändert hat.
+  $("resetBtn").addEventListener("click", () => {
+    if (!playing || board.every((v, i) => v === puz.board[i])) return;
+    board = puz.board.slice();
+    $("backs").textContent = ++backs;
+    draw();
+  });
+
+  // Spielende: alle Lösungen berechnen und die bis zu 4 kürzesten anzeigen.
+  function end(solved) {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player;
+    const all = solutions(puz.board, puz.n), shown = all.slice(0, 4), box = el("div", "sols");
+    for (const taps of shown) {
+      const b = box.appendChild(el("div", "board"));
+      b.style.gridTemplateColumns = "repeat(" + puz.n + ", 1fr)";
+      puz.board.forEach((v, i) => b.appendChild(el("div", "light" + (v ? " on" : "") + (taps.includes(i) ? " tap" : ""))));
+    }
+    const note = "Startfeld; jedes Feld mit Punkt einmal antippen, die Reihenfolge ist egal. "
+      + (all.length === 1 ? "Es gibt genau diese eine Lösung (" + all[0].length + " Schaltungen)."
+        : "Es gibt " + all.length + " Lösungen" + (all.length > shown.length ? ", hier die " + shown.length + " kürzesten" : "")
+          + " (ab " + all[0].length + " Schaltungen).");
+    UI.finish({
+      title: solved ? "Alles dunkel in " + fmtTenths(t) + "!" : "Zeit abgelaufen",
+      ok: solved,
+      text: (solved ? "Mit " + moves + " Schaltungen und " + backs + (backs === 1 ? " Rücksetzer. " : " Rücksetzern. ") : "Leider brennt noch Licht. ") + "Deine Ergebniszeile:",
+      fields: [levelText(p.level), limitText(p.limit), solvedText(solved, t), moves + " Schaltungen", backs + " Rücksetzer"],
+      extra: UI.solution(all.length === 1 ? "Lösung" : "Lösungen", note, box),
+      delay: solved ? 900 : 400,
+    });
+  }
+})();

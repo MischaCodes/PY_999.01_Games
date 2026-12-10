@@ -1,0 +1,229 @@
+@@title Begriffe raten
+@@sub Ein Ratespiel.
+@@known Galgenmännchen
+@@genre Wort
+@@css
+  /* Thema über dem Begriff, Begriff in Festbreitenschrift mit Lücken „_“ */
+  .hint2 { text-align: center; color: var(--muted); margin: 0 0 6px; }
+  .term { text-align: center; font: 700 clamp(1.2rem, 6vw, 1.9rem)/1.3 ui-monospace, Consolas, monospace; letter-spacing: .18em; margin: 6px 0 12px; word-break: break-all; }
+  .term.ok { color: var(--ok); } .term.bad { color: var(--bad); }
+  /* Fehleranzeige: ✕ für jeden Fehler, · für die noch erlaubten */
+  .lives { text-align: center; margin: 0 0 12px; color: var(--muted); }
+  .lives b { color: var(--bad); }
+  /* Bildschirmtastatur in Reihen (QWERTZ oder ABC, siehe LAYOUTS); alle Tasten gleich breit, kürzere Reihen mittig.
+     --cols = Tasten der längsten Reihe (per JS gesetzt). Getroffene Buchstaben blau, Fehlgriffe blass. */
+  .keys { display: flex; flex-direction: column; gap: 5px; }
+  .keys .krow { display: flex; justify-content: center; gap: 5px; }
+  .keys button { flex: 0 0 calc((100% - (var(--cols) - 1) * 5px) / var(--cols)); padding: 10px 0; font-size: 1rem; touch-action: manipulation; }
+  .layout { display: flex; justify-content: center; margin-top: 10px; }
+  .keys button.hit { background: var(--accent-soft); color: var(--accent); opacity: 1; }
+  .keys button.miss { opacity: .3; }
+  /* Aufwertung: Begriff als leuchtende Schrift, Tasten mit Relief */
+  .term { background: linear-gradient(100deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .term.ok { background: none; color: var(--ok); text-shadow: 0 0 14px color-mix(in srgb, var(--ok) 45%, transparent); animation: uPop .4s; }
+  .term.bad { background: none; color: var(--bad); animation: uFlashBad .45s; }
+  .keys button { box-shadow: inset 0 -3px 0 rgba(0, 0, 0, .1), 0 1px 2px rgba(0, 0, 0, .1); }
+  .keys button.hit { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-ink); border-color: transparent; }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 5 Min), 2. Platzhalter, 3. Satz, ab 4. Anzahl.
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in begriffe.txt. -->
+{{limit:5}}
+{{set:Begriffe|5|begriffe_eigene.txt}}
+{{example:Kaf8fe0e010|Zeitlimit 8 Minuten, 10 Standard-Begriffe (die 0 an 2. Stelle ist nur Platzhalter)}}
+@@rules
+        <li>Errate nacheinander <b>Begriffe</b> (meist 5) Buchstabe für Buchstabe. Das Thema steht jeweils dabei.</li>
+        <li>Pro Begriff sind höchstens 6 Fehler erlaubt, danach wird er aufgedeckt.</li>
+        <li>Punkte je Begriff: 100, minus 15 für jeden Fehler (mindestens 10). Nicht erraten: 0.</li>
+        <li>Tastatur oder Knöpfe. Die Knöpfe sind wie eine Tastatur (QWERTZ) angeordnet; unter ihnen lässt sich auf ABC umschalten.</li>
+        <li>Wer die meisten Punkte hat, gewinnt; bei Gleichstand die kürzere Zeit.</li>
+@@game
+    <!-- Kopf: Uhr links, rechts Einstellungen, Nummer des Begriffs und Punkte.
+         Darunter Thema, Begriff, Fehleranzeige und die Buchstabenknöpfe (per JS erzeugt). -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Begriff <b id="num">1</b> · Punkte <b id="pts">0</b></div>
+      </div>
+      <p class="hint2" id="topic"></p>
+      <div class="term" id="term"></div>
+      <p class="lives" id="lives"></p>
+      <div class="keys" id="keys"></div>
+      <div class="layout"><button class="linkish" id="layoutBtn"></button></div>
+    </div>
+@@js
+{{include:terms.js}}
+{{include:wordsource.js}}
+
+/* ===== Begriffe: Logik ===== */
+// DEFAULT_COUNT: Begriffe je Runde ohne Anzahl im Codewort; MAX_WRONG: erlaubte Fehler je Begriff;
+// LETTERS: ratbare Zeichen (alles andere, z. B. Leerzeichen und Bindestrich, ist von Anfang an sichtbar).
+const DEFAULT_COUNT = 5, MAX_WRONG = 6, LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÜ";
+// Anordnungen der Bildschirmtastatur (Reihen von oben nach unten); umschaltbar im Spiel, Standard QWERTZ.
+const LAYOUTS = {
+  qwertz: { name: "QWERTZ", rows: ["QWERTZUIOPÜ", "ASDFGHJKLÖÄ", "YXCVBNM"] },
+  abc: { name: "ABC", rows: ["ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZÄÖÜ"] },
+};
+// Begriffssätze aus src/data/ (beim Bauen eingebettet).
+const STD_TERMS = parseTermText({{text:begriffe.txt}}), OWN_TERMS = parseTermText({{text:begriffe_eigene.txt}});
+
+// Satz und Anzahl aus dem Codewort (siehe wordSource); liefert { tag, list, count } oder einen Fehlertext.
+function termSource(word) {
+  const s = wordSource(word, STD_TERMS.length, OWN_TERMS.length, DEFAULT_COUNT, "Begriffe", "begriffe_eigene.txt");
+  if (typeof s === "string") return s;
+  return { tag: s.own ? contentTag(OWN_TERMS) : "Standard", list: s.own ? OWN_TERMS : STD_TERMS, count: s.count };
+}
+
+// Die Begriffe der Runde: Satz mit dem Codewort mischen und die ersten count nehmen.
+// Gleiches Codewort und gleicher Satz → für alle dieselben Begriffe in derselben Reihenfolge.
+function generate(word, src) {
+  const rnd = seeded("begriffe", word, src.tag);
+  return shuffle(src.list.slice(), rnd).slice(0, src.count);
+}
+
+
+// Punkte für einen erratenen Begriff: 100, je Fehler 15 weniger, mindestens 10.
+function termPoints(wrong) { return Math.max(10, 100 - 15 * wrong); }
+
+/* Beschreibung für common.js: Felder der Ergebniszeile einlesen (parse),
+   Gruppen der Rangliste (group), Sortierung (compare) und Tabellenspalten.
+   Ergebniszeile: <n> Begriffe <Satz> | Limit | Punkte | x/y erraten | Zeit */
+const GAME = {
+  id: "begriffe",
+  parse(f) {
+    if (f.length !== 5) return null;
+    const set = /^(\d+) Begriffe (Standard|Datei [0-9A-Z]{4})$/.exec(f[0]), limit = parseLimit(f[1]), points = parseCount(f[2], "Punkte");
+    const got = parseRatio(f[3], "erraten"), tenths = parseTenths(f[4]);
+    return set && limit !== null && points !== null && got && tenths !== null
+      ? { count: Number(set[1]), set: set[2], limit, points, got: got[0], total: got[1], tenths } : null;
+  },
+  group: (r) => r.count + " Begriffe " + r.set + " · " + limitText(r.limit),
+  compare: (a, b) => (b.points - a.points) || (a.tenths - b.tenths),
+  columns: ["Punkte", "Erraten", "Zeit"],
+  cells: (r) => [String(r.points), r.got + "/" + r.total, fmtTenths(r.tenths)],
+};
+
+/* ===== Begriffe: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // terms: [Thema, Begriff] der Runde; results: je Begriff erraten ja/nein; idx: aktueller Begriff;
+  // guessed: bereits geratene Buchstaben; busy: kurze Pause nach einem Begriff (keine Eingaben).
+  let terms = [], results = [], idx = 0, guessed = new Set(), wrong = 0, points = 0, got = 0, tag = "", clk = null, playing = false, busy = false;
+  const keyEls = new Map();
+  // Gewählte Anordnung; gilt bis die Seite neu geladen wird (auch über mehrere Spiele im Dauerbetrieb).
+  let layout = "qwertz";
+
+  // Knöpfe einmalig anlegen; keyEls merkt sich den Knopf je Buchstabe.
+  for (const ch of LETTERS) {
+    const b = el("button", "", ch);
+    b.addEventListener("click", () => guess(ch));
+    keyEls.set(ch, b);
+  }
+
+  // Knöpfe in Reihen der gewählten Anordnung setzen. Es sind dieselben Knöpfe,
+  // daher bleiben geratene Buchstaben beim Umschalten markiert.
+  function arrangeKeys() {
+    const L = LAYOUTS[layout], keys = $("keys");
+    keys.style.setProperty("--cols", Math.max(...L.rows.map((r) => r.length)));
+    keys.replaceChildren(...L.rows.map((r) => {
+      const row = el("div", "krow");
+      row.append(...[...r].map((ch) => keyEls.get(ch)));
+      return row;
+    }));
+    const other = layout === "qwertz" ? "abc" : "qwertz";
+    $("layoutBtn").textContent = "⌨ Auf " + LAYOUTS[other].name + " umschalten";
+  }
+  arrangeKeys();
+  $("layoutBtn").addEventListener("click", () => { layout = layout === "qwertz" ? "abc" : "qwertz"; arrangeKeys(); });
+
+  // Start: Satz und Anzahl aus dem Codewort, Begriffe ziehen, Uhr starten.
+  // Ein Fehlertext als Rückgabe hält das Spiel auf der Startseite an.
+  UI.start((p) => {
+    const src = termSource(p.word);
+    if (typeof src === "string") return src;
+    tag = src.count + " Begriffe " + src.tag;
+    terms = generate(p.word, src);
+    idx = 0; points = 0; got = 0; results = [];
+    $("pts").textContent = "0";
+    $("meta").textContent = tag + " · " + limitText(p.limit);
+    playing = true;
+    startTerm();
+    clk = UI.clock($("clock"), p.limit, () => end());
+  });
+
+  // Nächsten Begriff anzeigen und die Tastatur zurücksetzen.
+  function startTerm() {
+    guessed = new Set(); wrong = 0; busy = false;
+    for (const b of keyEls.values()) { b.disabled = false; b.className = ""; }
+    $("num").textContent = idx + 1 + "/" + terms.length;
+    $("topic").textContent = "Thema: " + terms[idx][0];
+    $("term").className = "term";
+    draw();
+  }
+
+  // Erraten, wenn jeder ratbare Buchstabe des Begriffs schon geraten wurde.
+  const solved = () => [...terms[idx][1]].every((ch) => !LETTERS.includes(ch) || guessed.has(ch));
+
+  // Begriff mit Lücken und Fehleranzeige zeichnen; reveal zeigt den ganzen Begriff.
+  function draw(reveal = false) {
+    $("term").textContent = [...terms[idx][1]].map((ch) => (!LETTERS.includes(ch) || guessed.has(ch) || reveal ? ch : "_")).join("");
+    $("lives").innerHTML = "Fehler: <b>" + "✕".repeat(wrong) + "</b>" + "·".repeat(MAX_WRONG - wrong);
+  }
+
+  // Einen Buchstaben raten (Knopf oder Taste).
+  function guess(ch) {
+    if (!playing || busy || guessed.has(ch)) return;
+    guessed.add(ch);
+    const hit = terms[idx][1].includes(ch), b = keyEls.get(ch);
+    b.disabled = true; b.className = hit ? "hit" : "miss";
+    if (!hit) wrong++;
+    SFX.play(hit ? "pop" : "bad", hit ? 1 + 0.1 * guessed.size % 5 : 1);
+    draw();
+    if (solved()) next(true);
+    else if (wrong >= MAX_WRONG) next(false);
+  }
+
+  // Begriff abschließen (erraten oder zu viele Fehler), kurz zeigen, dann weiter.
+  function next(ok) {
+    busy = true;
+    results.push(ok);
+    if (ok) { points += termPoints(wrong); got++; $("pts").textContent = points; SFX.play("coin"); } else SFX.play("lose");
+    draw(true);
+    $("term").className = "term " + (ok ? "ok" : "bad");
+    setTimeout(() => {
+      if (!playing) return;
+      if (++idx < terms.length) startTerm(); else end();
+    }, 1300);
+  }
+
+  // Echte Tastatur: Buchstaben (auch Ä, Ö, Ü) raten; Tastenkürzel mit Strg/Alt bleiben frei.
+  document.addEventListener("keydown", (ev) => {
+    if (!playing || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    const ch = ev.key.toUpperCase();
+    if (ch.length === 1 && LETTERS.includes(ch)) { ev.preventDefault(); guess(ch); }
+  });
+
+  // Spielende (alle Begriffe durch oder Zeit abgelaufen): Lösungstabelle bauen und Ergebnis zeigen.
+  function end() {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player;
+    const tbl = el("table", "sol"), head = el("tr");
+    for (const h of ["Thema", "Begriff", "Erraten"]) head.appendChild(el("th", "", h));
+    tbl.appendChild(el("thead")).appendChild(head);
+    const body = tbl.appendChild(el("tbody"));
+    terms.forEach(([topic, term], i) => {
+      const tr = body.appendChild(el("tr")), r = results[i];
+      tr.appendChild(el("td", "", topic));
+      tr.appendChild(el("td", "", term));
+      tr.appendChild(el("td", r ? "ok" : "bad", r === undefined ? "–" : r ? "✓" : "✗"));
+    });
+    UI.finish({
+      title: points + " Punkte!",
+      text: got + " von " + terms.length + " Begriffen erraten in " + fmtTenths(t) + ". Deine Ergebniszeile:",
+      fields: [tag, limitText(p.limit), points + " Punkte", got + "/" + terms.length + " erraten", fmtTenths(t)],
+      extra: UI.solution("Lösung", "", tbl),
+      delay: 300,
+    });
+  }
+
+})();

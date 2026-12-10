@@ -1,0 +1,212 @@
+@@title Zahlenmauer
+@@sub Ein Rechen-Rätsel.
+@@genre Logik
+@@css
+  /* Mauer: Reihen von Steinen, unten die breiteste. --bw = Steinbreite, passt sich der Reihenzahl an.
+     .fixed = vorgegebener Stein, input.brick = auszufüllen, .bad = passt nicht zur Summe.
+     .example/.mini: kleine Beispielmauern in den Regeln; .new/.miss: Lösung nach dem Spiel (richtig/falsch). */
+  .wall { display: flex; flex-direction: column; align-items: center; gap: 4px; --bw: min(64px, calc((min(100vw, 560px) - 90px) / var(--rows))); }
+  .wrow { display: flex; gap: 4px; }
+  .wall .brick { flex: none; width: var(--bw); height: 42px; padding: 0; border-radius: 6px; border: 1px solid var(--line); text-align: center;
+    font: 700 1.05rem/40px ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; }
+  .brick.fixed { background: var(--well); }
+  .wall input.brick { color: var(--ink); background: var(--cell); border-color: var(--accent); }
+  .wall input.brick.bad { border-color: var(--bad); color: var(--bad); box-shadow: inset 0 0 0 1px var(--bad); }
+  .wall.solved input.brick { border-color: var(--ok); color: var(--ok); }
+  .example { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: 12px 28px; margin: 10px 0 6px; }
+  .example figure { margin: 0; text-align: center; }
+  .example figcaption { color: var(--muted); font-size: .85rem; margin-top: 4px; }
+  .wall.mini { --bw: 40px; }
+  .wall.mini .brick { height: 32px; font-size: .95rem; line-height: 30px; }
+  .wall .brick.open { background: var(--cell); border-color: var(--accent); }
+  .wall .brick.new { background: var(--cell); border-color: var(--ok); color: var(--ok); }
+  .wall .brick.miss { background: var(--cell); border-color: var(--bad); color: var(--bad); }
+  /* Aufwertung: Steine mit Ziegel-Relief */
+  .brick.fixed { background: linear-gradient(180deg, color-mix(in srgb, var(--p2) 22%, var(--panel)), color-mix(in srgb, var(--p2) 38%, var(--well)));
+    border-color: color-mix(in srgb, var(--p2) 40%, var(--line)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 2px 3px rgba(0, 0, 0, .12); }
+  .wall input.brick { box-shadow: inset 0 2px 4px rgba(0, 0, 0, .08); transition: border-color .15s, box-shadow .15s; }
+  .wall input.brick:focus { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+  .wall.solved input.brick { box-shadow: 0 0 10px color-mix(in srgb, var(--ok) 40%, transparent); }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (Zahl der Reihen).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in zahlenmauer.txt. -->
+{{levels:4 Reihen|5 Reihen|6 Reihen|7 Reihen|8 Reihen}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (5 Reihen)}}
+@@rules
+        <li>Jeder Stein ist die <b>Summe der beiden Steine darunter</b>.</li>
+        <li><b>Beispiel:</b>
+          <div class="example" aria-hidden="true">
+            <figure>
+              <div class="wall mini">
+                <div class="wrow"><div class="brick fixed">15</div></div>
+                <div class="wrow"><div class="brick fixed">7</div><div class="brick open"></div></div>
+                <div class="wrow"><div class="brick fixed">2</div><div class="brick open"></div><div class="brick open"></div></div>
+              </div>
+              <figcaption>Aufgabe</figcaption>
+            </figure>
+            <figure>
+              <div class="wall mini">
+                <div class="wrow"><div class="brick fixed">15</div></div>
+                <div class="wrow"><div class="brick fixed">7</div><div class="brick new">8</div></div>
+                <div class="wrow"><div class="brick fixed">2</div><div class="brick new">5</div><div class="brick new">3</div></div>
+              </div>
+              <figcaption>Lösung</figcaption>
+            </figure>
+          </div>
+          Rechenweg: 7 − 2 = <b>5</b>, dann 15 − 7 = <b>8</b>, zuletzt 8 − 5 = <b>3</b>.</li>
+        <li>Fülle die leeren Steine aus. Die Lösung ist eindeutig und ohne Raten zu finden.</li>
+        <li>Passen drei ausgefüllte Steine nicht zusammen, werden sie rot markiert.</li>
+        <li>Wer am schnellsten fertig ist, gewinnt. Ohne Lösung zählt, wie viele Steine richtig sind.</li>
+@@game
+    <!-- Kopf mit Uhr und Einstellungen; darunter die Mauer (per JS erzeugt). -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta" id="meta"></div>
+      </div>
+      <div class="wall" id="wall"></div>
+    </div>
+@@js
+/* ===== Zahlenmauer: Logik ===== */
+// Spielstärke → Zahl der Reihen und größter Wert der untersten Steine.
+// Regel der Mauer: Jeder Stein ist die Summe der beiden Steine direkt darunter.
+const LEVELS = { 1: { rows: 4, max: 9 }, 2: { rows: 5, max: 9 }, 3: { rows: 6, max: 12 }, 4: { rows: 7, max: 9 }, 5: { rows: 8, max: 9 } };
+
+// Steine: Reihe r (0 = unten, rows - r Steine), Stein i; Schlüssel r * rows + i.
+// Alle Dreiergruppen [links unten, rechts unten, darüber], für die gilt: unten + unten = oben.
+function triples(rows) {
+  const out = [];
+  for (let r = 1; r < rows; r++) for (let i = 0; i < rows - r; i++) out.push([(r - 1) * rows + i, (r - 1) * rows + i + 1, r * rows + i]);
+  return out;
+}
+
+// Lösbar, wenn sich alle Steine schrittweise ergeben (zwei von drei bekannt → dritter bekannt).
+function solvable(rows, known, all) {
+  const k = new Set(known), tr = triples(rows);
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const t of tr) {
+      const miss = t.filter((x) => !k.has(x));
+      if (miss.length === 1) { k.add(miss[0]); changed = true; }
+    }
+  }
+  return k.size === all.length;
+}
+
+// 1. Unterste Reihe zufällig, alle anderen Steine als Summen ausrechnen.
+// 2. So lange zufällige Steine aufdecken, bis die Mauer lösbar ist.
+// 3. Dann jeden aufgedeckten Stein probeweise wieder wegnehmen: bleibt sie lösbar, bleibt er weg.
+//    So werden möglichst wenige Steine vorgegeben.
+function generate(word, level) {
+  const { rows, max } = LEVELS[level], rnd = seeded("zahlenmauer", word, level);
+  const val = {};
+  for (let i = 0; i < rows; i++) val[i] = 1 + randInt(rnd, max);
+  for (let r = 1; r < rows; r++) for (let i = 0; i < rows - r; i++) val[r * rows + i] = val[(r - 1) * rows + i] + val[(r - 1) * rows + i + 1];
+  const all = Object.keys(val).map(Number);
+  let given = [];
+  for (const c of shuffle(all.slice(), rnd)) { given.push(c); if (solvable(rows, given, all)) break; }
+  for (const c of shuffle(given.slice(), rnd)) {
+    const t = given.filter((x) => x !== c);
+    if (solvable(rows, t, all)) given = t;
+  }
+  return { rows, val, given: new Set(given) };
+}
+
+/* Beschreibung für common.js. Ergebniszeile: Stärke | Limit | gelöst/nicht gelöst | x/y Steine richtig.
+   Rangliste: Gelöste zuerst (nach Zeit), Ungelöste nach richtigen Steinen. */
+const GAME = {
+  id: "zahlenmauer",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 4) return null;
+    const level = parseLevel(f[0]), limit = parseLimit(f[1]), s = parseSolved(f[2]), ok = parseRatio(f[3], "Steine richtig");
+    return level && limit !== null && s && ok ? { level, limit, ...s, right: ok[0], total: ok[1] } : null;
+  },
+  group: (r) => levelText(r.level) + " · " + limitText(r.limit),
+  compare: (a, b) => (b.solved - a.solved) || (a.solved ? a.tenths - b.tenths : b.right - a.right),
+  columns: ["Zeit", "Richtig"],
+  cells: (r) => [r.solved ? fmtTenths(r.tenths) : "nicht gelöst", r.right + "/" + r.total],
+};
+
+/* ===== Zahlenmauer: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // inputs: Schlüssel des Steins → Eingabefeld (nur für nicht vorgegebene Steine).
+  let puz = null, inputs = new Map(), clk = null, playing = false;
+
+  // Start: Mauer erzeugen und von oben nach unten aufbauen; nur Ziffern sind als Eingabe erlaubt.
+  UI.start((p) => {
+    puz = generate(p.word, p.level);
+    $("meta").textContent = levelText(p.level) + " · " + limitText(p.limit);
+    const w = $("wall");
+    w.replaceChildren();
+    w.classList.remove("solved");
+    w.style.setProperty("--rows", puz.rows);
+    inputs = new Map();
+    for (let r = puz.rows - 1; r >= 0; r--) {
+      const row = el("div", "wrow");
+      for (let i = 0; i < puz.rows - r; i++) {
+        const k = r * puz.rows + i;
+        if (puz.given.has(k)) { row.appendChild(el("div", "brick fixed", String(puz.val[k]))); continue; }
+        const inp = el("input", "brick");
+        Object.assign(inp, { type: "text", inputMode: "numeric", maxLength: 4, autocomplete: "off" });
+        inp.setAttribute("aria-label", "Reihe " + (r + 1) + " von unten, Stein " + (i + 1));
+        inp.addEventListener("input", () => { inp.value = inp.value.replace(/\D/g, ""); check(); });
+        inputs.set(k, inp);
+        row.appendChild(inp);
+      }
+      w.appendChild(row);
+    }
+    playing = true;
+    clk = UI.clock($("clock"), p.limit, () => end(false));
+    inputs.values().next().value?.focus();
+  });
+
+  // Wert eines Steins: vorgegeben, eingetragen oder null (leer).
+  // rightCount: wie viele Eingabefelder den richtigen Wert enthalten.
+  const valueOf = (k) => (puz.given.has(k) ? puz.val[k] : inputs.get(k).value === "" ? null : Number(inputs.get(k).value));
+  const rightCount = () => [...inputs].filter(([k, inp]) => inp.value !== "" && Number(inp.value) === puz.val[k]).length;
+
+  // Nach jeder Eingabe: Dreiergruppen mit Widerspruch rot markieren; fertig, wenn alles richtig ist.
+  let badBefore = 0;
+  function check() {
+    if (!playing) return;
+    const bad = new Set();
+    for (const t of triples(puz.rows)) {
+      const [a, b, c] = t.map(valueOf);
+      if (a !== null && b !== null && c !== null && a + b !== c) t.forEach((k) => bad.add(k));
+    }
+    for (const [k, inp] of inputs) inp.classList.toggle("bad", bad.has(k));
+    if (bad.size > badBefore) SFX.play("bad");   // neuer Widerspruch
+    badBefore = bad.size;
+    if (rightCount() === inputs.size) end(true);
+  }
+
+  // Spielende: Eingaben sperren, Lösung als zweite Mauer zeigen (grün richtig, rot falsch/leer).
+  function end(solved) {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player, right = rightCount();
+    for (const inp of inputs.values()) inp.readOnly = true;
+    if (solved) $("wall").classList.add("solved");
+    const sol = el("div", "wall");
+    sol.style.setProperty("--rows", puz.rows);
+    for (let r = puz.rows - 1; r >= 0; r--) {
+      const row = sol.appendChild(el("div", "wrow"));
+      for (let i = 0; i < puz.rows - r; i++) {
+        const k = r * puz.rows + i, inp = inputs.get(k);
+        const cls = !inp ? "fixed" : inp.value !== "" && Number(inp.value) === puz.val[k] ? "new" : "miss";
+        row.appendChild(el("div", "brick " + cls, String(puz.val[k])));
+      }
+    }
+    UI.finish({
+      title: solved ? "Mauer steht in " + fmtTenths(t) + "!" : "Zeit abgelaufen",
+      ok: solved,
+      text: (solved ? "" : right + " von " + inputs.size + " Steinen richtig. ") + "Deine Ergebniszeile:",
+      fields: [levelText(p.level), limitText(p.limit), solvedText(solved, t), right + "/" + inputs.size + " Steine richtig"],
+      extra: UI.solution("Lösung", solved ? "" : "Grün: richtig ausgefüllt, rot: falsch oder leer gelassen.", sol),
+      delay: solved ? 1000 : 400,
+    });
+  }
+})();

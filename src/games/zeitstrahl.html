@@ -1,0 +1,183 @@
+@@title Zeitstrahl
+@@sub Ein Geschichts-Sortierspiel.
+@@known Timeline
+@@genre Wissen
+@@css
+  /* Liste der Ereignisse; jede Zeile mit Knöpfen ↑ ↓ zum Verschieben. Nach dem Abgeben zeigt jede
+     Zeile ihr Jahr: .ok = richtiger Platz, .bad = falscher Platz. */
+  .events { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .events li { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border-radius: 8px; background: var(--cell); border: 1px solid var(--line); }
+  .events li .txt { flex: 1; }
+  .events li .yr { font: 700 .95rem ui-monospace, Consolas, monospace; min-width: 4.5em; text-align: right; }
+  .events li button { padding: 6px 10px; touch-action: manipulation; }
+  .events li.ok { border-color: var(--ok); } .events li.ok .yr { color: var(--ok); }
+  .events li.bad { border-color: var(--bad); } .events li.bad .yr { color: var(--bad); }
+  .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: .85rem; margin-top: 4px; }
+  /* Aufwertung: Zeilen als Karten, Ergebnis farbig hinterlegt */
+  .events li { background: linear-gradient(180deg, var(--panel), var(--cell)); box-shadow: 0 1px 3px rgba(0, 0, 0, .06); transition: transform .15s; }
+  .events li.ok { background: color-mix(in srgb, var(--ok) 12%, var(--panel)); box-shadow: 0 0 10px color-mix(in srgb, var(--ok) 25%, transparent); }
+  .events li.bad { background: color-mix(in srgb, var(--bad) 10%, var(--panel)); }
+  .events li button { border-radius: 50%; width: 34px; height: 34px; padding: 0; }
+  .events { position: relative; padding-left: 14px; }
+  .events::before { content: ""; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 3px; border-radius: 2px;
+    background: linear-gradient(180deg, var(--accent), var(--accent-2)); }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 4 Min), 2. Spielstärke (Ereignisse je Runde).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in zeitstrahl.txt. -->
+{{levels:4 Ereignisse je Runde|5 Ereignisse|6 Ereignisse|7 Ereignisse|8 Ereignisse}}
+{{limit:4}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (5 Ereignisse je Runde)}}
+@@rules
+        <li>Bringe die <b>Ereignisse</b> in die richtige zeitliche Reihenfolge: das früheste oben, das späteste unten.</li>
+        <li>Mit ↑ und ↓ verschiebst du ein Ereignis; „Abgeben“ zeigt die Jahre und wertet die Runde.</li>
+        <li>Drei Runden. Punkte je Runde: bis zu 100 für richtig geordnete Paare (jedes Paar, das in der richtigen Reihenfolge steht, zählt),
+          dazu 50 extra, wenn alles stimmt.</li>
+        <li>Wer die meisten Punkte hat, gewinnt; bei Gleichstand die kürzere Zeit.</li>
+@@game
+    <!-- Kopf mit Uhr, Runde und Punkten; darunter die Ereignisliste (per JS) und „Abgeben“. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Runde <b id="num">1</b> · Punkte <b id="pts">0</b></div>
+      </div>
+      <div class="axis"><span>▲ früher</span></div>
+      <ul class="events" id="events"></ul>
+      <div class="axis"><span>▼ später</span></div>
+      <div class="row"><button class="primary" id="doneBtn">Abgeben</button></div>
+      <p class="hint" id="msg"></p>
+    </div>
+@@js
+/* ===== Zeitstrahl: Logik ===== */
+// Ereignisse aus src/data/zeitstrahl.txt (beim Bauen eingebettet): [[Text, Jahr], …].
+const EVENTS = {{text:zeitstrahl.txt}}.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"))
+  .map((l) => { const [t, y] = l.split("|").map((x) => x.trim()); return [t, Number(y)]; });
+const LEVELS = { 1: 4, 2: 5, 3: 6, 4: 7, 5: 8 };
+const ROUNDS = 3, EXACT_BONUS = 50;
+
+// Jahr lesbar: negative Jahre als „v. Chr.“.
+function yearText(y) { return y < 0 ? -y + " v. Chr." : String(y); }
+
+/* Drei Runden aus dem Codewort: Ereignisse gemischt, je Runde n Stück mit verschiedenen Jahren
+   (sonst wäre die richtige Reihenfolge nicht eindeutig); jede Runde nur Ereignisse, die noch nicht dran waren. */
+function generate(word, level) {
+  const n = LEVELS[level], pool = shuffle(EVENTS.slice(), seeded("zeitstrahl", word, level)), rounds = [];
+  for (let r = 0; r < ROUNDS; r++) {
+    const pick = [], years = new Set();
+    while (pick.length < n && pool.length) {
+      const k = pool.findIndex((e) => !years.has(e[1]));
+      if (k < 0) break;
+      const [e] = pool.splice(k, 1);
+      pick.push(e); years.add(e[1]);
+    }
+    rounds.push(pick);
+  }
+  return rounds;
+}
+
+// Wertung einer Reihenfolge: Anteil der Paare in richtiger Reihenfolge (0–100) plus Bonus bei voller Richtigkeit.
+function roundPoints(order) {
+  let good = 0, all = 0;
+  for (let i = 0; i < order.length; i++) for (let j = i + 1; j < order.length; j++) { all++; if (order[i][1] < order[j][1]) good++; }
+  const exact = good === all;
+  return { points: Math.round((100 * good) / all) + (exact ? EXACT_BONUS : 0), exact };
+}
+
+const GAME = {
+  id: "zeitstrahl",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 5) return null;
+    const level = parseLevel(f[0]), limit = parseLimit(f[1]), points = parseCount(f[2], "Punkte"), ex = parseRatio(f[3], "exakt"), tenths = parseTenths(f[4]);
+    return level && limit !== null && points !== null && ex && tenths !== null ? { level, limit, points, exact: ex[0], total: ex[1], tenths } : null;
+  },
+  group: (r) => levelText(r.level) + " · " + limitText(r.limit),
+  compare: (a, b) => (b.points - a.points) || (a.tenths - b.tenths),
+  columns: ["Punkte", "Exakt", "Zeit"],
+  cells: (r) => [String(r.points), r.exact + "/" + r.total, fmtTenths(r.tenths)],
+};
+
+/* ===== Zeitstrahl: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // rounds: Ereignisse je Runde; idx: aktuelle Runde; order: aktuelle Reihenfolge; results: je Runde { order, exact };
+  // shown: nach dem Abgeben werden die Jahre gezeigt (keine Änderungen mehr).
+  let rounds = [], idx = 0, order = [], results = [], points = 0, clk = null, playing = false, shown = false;
+
+  UI.start((p) => {
+    rounds = generate(p.word, p.level);
+    idx = 0; results = []; points = 0;
+    $("pts").textContent = "0";
+    $("meta").textContent = levelText(p.level) + " · " + limitText(p.limit);
+    playing = true;
+    startRound();
+    clk = UI.clock($("clock"), p.limit, () => end());
+  });
+
+  function startRound() {
+    order = rounds[idx].slice(); shown = false;
+    $("num").textContent = idx + 1 + "/" + ROUNDS;
+    $("msg").textContent = "";
+    $("doneBtn").disabled = false;
+    draw();
+  }
+
+  // Liste zeichnen; nach dem Abgeben mit Jahr und Markierung richtig/falsch.
+  function draw() {
+    const sorted = order.slice().sort((a, b) => a[1] - b[1]);
+    $("events").replaceChildren(...order.map((e, i) => {
+      const li = el("li", shown ? (sorted[i] === e ? "ok" : "bad") : "");
+      li.appendChild(el("span", "txt", e[0]));
+      if (shown) li.appendChild(el("span", "yr", yearText(e[1])));
+      else {
+        const up = el("button", "", "↑"), dn = el("button", "", "↓");
+        up.disabled = i === 0; dn.disabled = i === order.length - 1;
+        up.setAttribute("aria-label", "Nach oben"); dn.setAttribute("aria-label", "Nach unten");
+        up.addEventListener("click", () => swap(i, i - 1));
+        dn.addEventListener("click", () => swap(i, i + 1));
+        li.append(up, dn);
+      }
+      return li;
+    }));
+  }
+
+  function swap(i, j) { if (playing && !shown) { [order[i], order[j]] = [order[j], order[i]]; draw(); SFX.play("whoosh", 2); } }
+
+  // Abgeben: Runde werten, Jahre zeigen, nach kurzer Pause die nächste Runde.
+  $("doneBtn").addEventListener("click", () => {
+    if (!playing || shown) return;
+    const r = roundPoints(order);
+    results.push({ order: order.slice(), exact: r.exact });
+    points += r.points; shown = true;
+    $("pts").textContent = points;
+    $("doneBtn").disabled = true;
+    SFX.play(r.exact ? "level" : r.points ? "pop" : "bad");
+    $("msg").textContent = "+" + r.points + (r.exact ? " – alles richtig!" : " – grün: richtiger Platz, rot: falscher Platz.");
+    draw();
+    setTimeout(() => { if (!playing) return; if (++idx < ROUNDS) startRound(); else end(); }, r.exact ? 1600 : 3200);
+  });
+
+  // Spielende: alle Runden in richtiger Reihenfolge mit Jahren zeigen.
+  function end() {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player, exact = results.filter((r) => r.exact).length;
+    const tbl = el("table", "sol"), head = el("tr");
+    for (const h of ["Runde", "Jahr", "Ereignis"]) head.appendChild(el("th", "", h));
+    tbl.appendChild(el("thead")).appendChild(head);
+    const body = tbl.appendChild(el("tbody"));
+    rounds.forEach((evs, i) => evs.slice().sort((a, b) => a[1] - b[1]).forEach((e, k) => {
+      const tr = body.appendChild(el("tr"));
+      tr.appendChild(el("td", "", k ? "" : String(i + 1)));
+      tr.appendChild(el("td", "num", yearText(e[1])));
+      tr.appendChild(el("td", "", e[0]));
+    }));
+    UI.finish({
+      title: points + " Punkte!",
+      ok: idx >= ROUNDS,
+      text: (idx < ROUNDS ? "Zeit abgelaufen. " : "") + exact + " von " + ROUNDS + " Runden ganz richtig. Deine Ergebniszeile:",
+      fields: [levelText(p.level), limitText(p.limit), points + " Punkte", exact + "/" + ROUNDS + " exakt", fmtTenths(t)],
+      extra: UI.solution("Richtige Reihenfolge", "", tbl),
+      delay: 300,
+    });
+  }
+})();

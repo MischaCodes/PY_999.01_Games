@@ -1,0 +1,186 @@
+@@title Kartenschätzer
+@@sub Ein Erdkunde-Spiel.
+@@genre Wissen
+@@css
+  /* Karte als SVG: Landesfläche (path.land), Orientierungsstädte (circle.ref + text), nach dem Tipp
+     der eigene Punkt (circle.mine), die echte Lage (circle.real) und die Verbindungslinie. */
+  svg.map { display: block; width: min(100%, 420px); height: auto; margin: 0 auto; touch-action: manipulation; user-select: none; -webkit-user-select: none; cursor: crosshair; }
+  svg.map path.land { fill: var(--cell); stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+  svg.map circle.ref { fill: var(--muted); }
+  svg.map text { fill: var(--muted); font: 600 11px system-ui, sans-serif; }
+  svg.map text.big { fill: var(--ink); font-weight: 700; }
+  svg.map circle.mine { fill: var(--accent); }
+  svg.map circle.real { fill: var(--ok); stroke: var(--panel); stroke-width: 2; }
+  svg.map line { stroke: var(--warn); stroke-width: 2; stroke-dasharray: 5 4; }
+  .ask { text-align: center; font-size: 1.2rem; font-weight: 700; margin: 0 0 8px; min-height: 1.6em; }
+  .res { text-align: center; min-height: 1.4em; margin: 6px 0 0; }
+  /* Aufwertung: Land mit Verlauf und Schatten, Treffer leuchten */
+  svg.map path.land { fill: color-mix(in srgb, var(--accent) 12%, var(--cell)); filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .18)); }
+  svg.map circle.mine { filter: drop-shadow(0 0 5px var(--accent)); }
+  svg.map circle.real { filter: drop-shadow(0 0 6px var(--ok)); animation: uPop .4s; transform-box: fill-box; transform-origin: center; }
+  .res { font-weight: 600; }
+@@setup
+<!-- Ziffern im Codewort: 1. Platzhalter (kein Zeitlimit), 2. Spielstärke (Zahl der Städte, Hilfen).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in karte.txt. -->
+{{levels:6 große Städte · 4 Hilfspunkte|7 Städte · 2 Hilfspunkte|8 Städte · 1 Hilfspunkt|8 Städte · ohne Hilfe|10 Städte · ohne Hilfe}}
+{{example:Kaf0fe2e|Stärke 2 (7 Städte · 2 Hilfspunkte) (die 0 vorne ist nur Platzhalter)}}
+@@rules
+        <li>Eine Stadt wird genannt – tippe auf der Karte an, wo sie liegt.</li>
+        <li>Danach siehst du die echte Lage und den Abstand. Punkte je Stadt: 100, je 3 km Abstand einer weniger (ab 300 km: 0).</li>
+        <li>In den leichteren Stufen sind einige Städte als Hilfspunkte eingezeichnet.</li>
+        <li>Wer die meisten Punkte hat, gewinnt; bei Gleichstand der kleinere durchschnittliche Abstand. Ein Zeitlimit gibt es nicht.</li>
+@@game
+    <!-- Kopf mit Punkten und Fortschritt; darunter Frage, Karte (SVG) und Ergebnis des Tipps. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta"><span id="meta"></span><br>Stadt <b id="num">1</b></div>
+      </div>
+      <p class="ask" id="ask"></p>
+      <svg class="map" id="map"></svg>
+      <p class="res" id="res"></p>
+    </div>
+@@js
+/* ===== Kartenschätzer: Logik ===== */
+/* Umriss Deutschlands als grobes Vieleck aus [Länge, Breite] in Grad (vereinfacht, für ein Schätzspiel genau
+   genug), im Uhrzeigersinn ab Flensburg. Städte: [Name, Breite, Länge, groß?]. */
+const OUTLINE = [[9.4, 54.85], [10.0, 54.7], [10.2, 54.4], [11.2, 54.45], [10.9, 53.95], [11.5, 54.0], [12.1, 54.2], [12.5, 54.45],
+  [13.4, 54.65], [14.2, 53.95], [14.4, 53.3], [14.6, 52.6], [14.7, 52.1], [14.9, 51.5], [15.0, 51.15], [14.8, 50.85], [14.2, 50.85],
+  [13.5, 50.6], [12.9, 50.4], [12.2, 50.3], [12.1, 50.1], [12.5, 49.7], [13.0, 49.3], [13.8, 48.8], [13.5, 48.55], [13.0, 48.25],
+  [12.8, 47.7], [13.0, 47.5], [12.2, 47.6], [11.3, 47.4], [11.0, 47.4], [10.2, 47.3], [9.7, 47.55], [9.2, 47.66], [8.6, 47.65],
+  [7.6, 47.55], [7.55, 48.1], [7.8, 48.6], [8.2, 48.95], [7.6, 49.05], [7.0, 49.1], [6.4, 49.5], [6.1, 50.15], [6.3, 50.5],
+  [6.0, 50.75], [6.0, 51.1], [6.0, 51.85], [6.8, 52.0], [7.0, 52.25], [7.05, 52.65], [7.2, 53.25], [7.0, 53.6], [7.5, 53.7],
+  [8.0, 53.6], [8.1, 53.5], [8.7, 53.9], [8.9, 54.0], [8.6, 54.5], [8.6, 54.9]];
+const CITIES = [["Berlin", 52.52, 13.40, 1], ["Hamburg", 53.55, 9.99, 1], ["München", 48.14, 11.58, 1], ["Köln", 50.94, 6.96, 1],
+  ["Frankfurt am Main", 50.11, 8.68, 1], ["Stuttgart", 48.78, 9.18, 1], ["Düsseldorf", 51.23, 6.78, 1], ["Leipzig", 51.34, 12.37, 1],
+  ["Dortmund", 51.51, 7.47, 1], ["Bremen", 53.08, 8.80, 1], ["Dresden", 51.05, 13.74, 1], ["Hannover", 52.37, 9.73, 1],
+  ["Nürnberg", 49.45, 11.08, 1], ["Essen", 51.46, 7.01, 0], ["Duisburg", 51.43, 6.76, 0], ["Bielefeld", 52.02, 8.53, 0],
+  ["Bonn", 50.74, 7.10, 0], ["Münster", 51.96, 7.63, 0], ["Karlsruhe", 49.01, 8.40, 0], ["Mannheim", 49.49, 8.47, 0],
+  ["Augsburg", 48.37, 10.90, 0], ["Wiesbaden", 50.08, 8.24, 0], ["Kiel", 54.32, 10.13, 0], ["Rostock", 54.09, 12.10, 0],
+  ["Magdeburg", 52.13, 11.62, 0], ["Erfurt", 50.98, 11.03, 0], ["Mainz", 50.00, 8.27, 0], ["Freiburg im Breisgau", 47.99, 7.84, 0],
+  ["Lübeck", 53.87, 10.69, 0], ["Saarbrücken", 49.24, 6.99, 0], ["Potsdam", 52.40, 13.06, 0], ["Schwerin", 53.63, 11.41, 0],
+  ["Regensburg", 49.01, 12.10, 0], ["Würzburg", 49.79, 9.95, 0], ["Passau", 48.57, 13.43, 0], ["Flensburg", 54.78, 9.44, 0],
+  ["Görlitz", 51.15, 14.99, 0], ["Aachen", 50.78, 6.08, 0], ["Trier", 49.75, 6.64, 0], ["Konstanz", 47.66, 9.18, 0],
+  ["Kassel", 51.31, 9.48, 0], ["Göttingen", 51.54, 9.93, 0], ["Osnabrück", 52.28, 8.05, 0], ["Oldenburg", 53.14, 8.21, 0],
+  ["Ulm", 48.40, 9.99, 0], ["Heidelberg", 49.40, 8.69, 0], ["Jena", 50.93, 11.59, 0], ["Halle (Saale)", 51.48, 11.97, 0],
+  ["Chemnitz", 50.83, 12.92, 0], ["Cottbus", 51.76, 14.33, 0], ["Stralsund", 54.31, 13.09, 0], ["Garmisch-Partenkirchen", 47.49, 11.10, 0],
+  ["Bayreuth", 49.95, 11.58, 0], ["Ingolstadt", 48.77, 11.43, 0], ["Koblenz", 50.36, 7.59, 0], ["Paderborn", 51.72, 8.75, 0]];
+// Spielstärke → Zahl der Städte, nur große Städte?, Hilfspunkte (die ersten großen Städte der Liste).
+const LEVELS = { 1: { n: 6, big: true, refs: 4 }, 2: { n: 7, big: false, refs: 2 }, 3: { n: 8, big: false, refs: 1 },
+                 4: { n: 8, big: false, refs: 0 }, 5: { n: 10, big: false, refs: 0 } };
+const KM_PER_POINT = 3;
+
+// Abstand zweier Punkte auf der Erdkugel in km (Haversine-Formel).
+function distKm(lat1, lon1, lat2, lon2) {
+  const R = 6371, rad = Math.PI / 180, dLat = (lat2 - lat1) * rad, dLon = (lon2 - lon1) * rad;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+function cityPoints(km) { return Math.max(0, 100 - Math.round(km / KM_PER_POINT)); }
+
+// Städte der Runde aus dem Codewort; Hilfspunkte werden nicht gefragt.
+function generate(word, level) {
+  const cfg = LEVELS[level], refs = CITIES.filter((c) => c[3]).slice(0, cfg.refs);
+  const pool = CITIES.filter((c) => !refs.includes(c) && (!cfg.big || c[3]));
+  return { refs, ask: shuffle(pool, seeded("karte", word, level)).slice(0, cfg.n) };
+}
+
+const GAME = {
+  id: "karte",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 3) return null;
+    const level = parseLevel(f[0]), points = parseCount(f[1], "Punkte"), avg = /^Ø (\d+) km$/.exec(f[2]);
+    return level && points !== null && avg ? { level, points, avg: Number(avg[1]) } : null;
+  },
+  group: (r) => levelText(r.level),
+  compare: (a, b) => (b.points - a.points) || (a.avg - b.avg),
+  columns: ["Punkte", "Ø Abstand"],
+  cells: (r) => [String(r.points), r.avg + " km"],
+};
+
+/* ===== Kartenschätzer: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  const SVGNS = "http://www.w3.org/2000/svg", K = 60, LAT0 = 55.2, LON0 = 5.6, COS = Math.cos(51 * Math.PI / 180), PAD = 6;
+  // Projektion: Länge × cos(51°), Breite nach unten; K Einheiten je Grad. Umkehrung für den Tipp.
+  const toXY = (lat, lon) => [PAD + (lon - LON0) * COS * K, PAD + (LAT0 - lat) * K];
+  const toLatLon = (x, y) => [LAT0 - (y - PAD) / K, LON0 + (x - PAD) / (COS * K)];
+  const W = Math.ceil(2 * PAD + (15.3 - LON0) * COS * K), H = Math.ceil(2 * PAD + (LAT0 - 47.1) * K);
+  // puz: Runde; idx: aktuelle Stadt; guesses: je Stadt { km, pts, x, y }; wait: Ergebnis wird gezeigt.
+  let puz = null, idx = 0, guesses = [], points = 0, playing = false, wait = false;
+
+  const svgEl = (tag, attrs) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+
+  // Karte mit Hilfspunkten zeichnen; marks: zusätzliche Elemente (Tipp, echte Lage …).
+  function drawMap(svg, marks) {
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+    svg.replaceChildren(svgEl("path", { class: "land", d: "M" + OUTLINE.map(([lon, lat]) => toXY(lat, lon).join(",")).join("L") + "Z" }));
+    for (const [name, lat, lon] of puz.refs) {
+      const [x, y] = toXY(lat, lon);
+      svg.appendChild(svgEl("circle", { class: "ref", cx: x, cy: y, r: 3.5 }));
+      svg.appendChild(svgEl("text", { x: x + 6, y: y + 4 })).textContent = name;
+    }
+    for (const m of marks) svg.appendChild(m);
+  }
+
+  UI.start((p) => {
+    puz = generate(p.word, p.level);
+    idx = 0; guesses = []; points = 0;
+    $("score").textContent = "0";
+    $("meta").textContent = levelText(p.level);
+    playing = true;
+    ask();
+  });
+
+  function ask() {
+    wait = false;
+    $("num").textContent = idx + 1 + "/" + puz.ask.length;
+    $("ask").textContent = "Wo liegt " + puz.ask[idx][0] + "?";
+    $("res").textContent = "";
+    drawMap($("map"), []);
+  }
+
+  // Tipp auf die Karte: Abstand zur echten Lage, Punkte, Linie zwischen Tipp und Stadt; dann nächste Stadt.
+  $("map").addEventListener("pointerdown", (ev) => {
+    if (!playing || wait) return;
+    ev.preventDefault();
+    const svg = $("map"), pt = svg.createSVGPoint();
+    pt.x = ev.clientX; pt.y = ev.clientY;
+    const { x, y } = pt.matrixTransform(svg.getScreenCTM().inverse());
+    const [lat, lon] = toLatLon(x, y), [name, clat, clon] = puz.ask[idx], km = Math.round(distKm(lat, lon, clat, clon)), pts = cityPoints(km);
+    const [rx, ry] = toXY(clat, clon);
+    guesses.push({ km, pts }); points += pts; wait = true;
+    SFX.play(pts >= 70 ? "good" : pts >= 30 ? "pop" : "bad");
+    $("score").textContent = points;
+    $("res").textContent = name + ": " + km + " km daneben – +" + pts + " Punkte";
+    const label = svgEl("text", { class: "big", x: rx + 7, y: ry - 6 }); label.textContent = name;
+    drawMap(svg, [svgEl("line", { x1: x, y1: y, x2: rx, y2: ry }), svgEl("circle", { class: "mine", cx: x, cy: y, r: 5 }),
+                  svgEl("circle", { class: "real", cx: rx, cy: ry, r: 6 }), label]);
+    setTimeout(() => { if (!playing) return; if (++idx < puz.ask.length) ask(); else end(); }, 1800);
+  });
+
+  // Spielende: Tabelle aller Städte mit Abstand und Punkten.
+  function end() {
+    playing = false;
+    const p = UI.player, avg = Math.round(guesses.reduce((s, g) => s + g.km, 0) / guesses.length);
+    const tbl = el("table", "sol"), head = el("tr");
+    for (const h of ["Stadt", "Abstand", "Punkte"]) head.appendChild(el("th", "", h));
+    tbl.appendChild(el("thead")).appendChild(head);
+    const body = tbl.appendChild(el("tbody"));
+    puz.ask.forEach((c, i) => {
+      const tr = body.appendChild(el("tr"));
+      tr.appendChild(el("td", "", c[0]));
+      tr.appendChild(el("td", "num", guesses[i].km + " km"));
+      tr.appendChild(el("td", "num", String(guesses[i].pts)));
+    });
+    UI.finish({
+      title: points + " Punkte!",
+      text: "Im Schnitt " + avg + " km daneben. Deine Ergebniszeile:",
+      fields: [levelText(p.level), points + " Punkte", "Ø " + avg + " km"],
+      extra: tbl,
+      delay: 300,
+    });
+  }
+})();

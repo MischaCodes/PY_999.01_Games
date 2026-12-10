@@ -1,0 +1,186 @@
+@@title Buchstabensalat
+@@sub Ein Wörterbau-Spiel.
+@@known Text Twist
+@@genre Wort
+@@css
+  /* Buchstabenkacheln zum Antippen (.used = schon im Wort verwendet), darüber das gerade gebaute Wort,
+     darunter die gefundenen Wörter als Liste. */
+  .tiles { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 8px 0; }
+  .tiles button { width: 46px; height: 50px; padding: 0; font: 700 1.4rem/1 ui-monospace, Consolas, monospace; touch-action: manipulation; }
+  .tiles button.used { opacity: .25; }
+  .current { min-height: 2.2rem; text-align: center; font: 700 1.6rem/1.3 ui-monospace, Consolas, monospace; letter-spacing: .25em; }
+  .found { display: flex; flex-wrap: wrap; gap: 6px 10px; justify-content: center; margin-top: 12px; }
+  .found span { font: 600 .95rem ui-monospace, Consolas, monospace; padding: 2px 8px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); }
+  .found span.miss { background: none; color: var(--muted); }
+  .found span.seed { background: var(--lamp); color: #1f2328; }
+  /* Aufwertung: Buchstaben als Spielsteine aus Holz */
+  .tiles button { background: linear-gradient(180deg, #fff6dc, #f0dca8); color: #3a2a10; border-color: #d8c08a;
+    box-shadow: inset 0 -4px 0 rgba(120, 80, 20, .25), 0 3px 6px rgba(0, 0, 0, .15); }
+  .tiles button.used { transform: translateY(3px); }
+  .current { color: var(--accent); text-shadow: 0 0 12px color-mix(in srgb, var(--accent) 35%, transparent); }
+  .found span { animation: uPop .35s; }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (Zahl der Buchstaben).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in buchstabensalat.txt. -->
+{{levels:6 Buchstaben|7 Buchstaben|8 Buchstaben|9 Buchstaben|10 Buchstaben}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (7 Buchstaben)}}
+@@rules
+        <li>Bilde aus den Buchstaben möglichst viele <b>Wörter</b> mit mindestens 3 Buchstaben. Jeder Buchstabe darf je Wort nur so oft vorkommen, wie er dasteht.</li>
+        <li>Punkte nach Länge: 3 Buchstaben 10, 4: 20, 5: 35, 6: 50, 7: 70, ab 8: 100. Das Wort, das alle Buchstaben nutzt, bringt 50 extra.</li>
+        <li>Es zählen nur Wörter aus der eingebauten Liste (Grundformen). Nach dem Spiel siehst du alle Wörter, die möglich gewesen wären.</li>
+        <li>Tippe die Buchstaben an oder schreibe; Enter oder „Prüfen“ gibt das Wort ab. Wer die meisten Punkte hat, gewinnt.</li>
+@@game
+    <!-- Kopf mit Uhr, gefundenen Wörtern und Punkten; darunter Wort, Buchstaben, Knöpfe und Fundliste. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Wörter <b id="count">0</b> · Punkte <b id="pts">0</b></div>
+      </div>
+      <div class="current" id="current" aria-live="polite"></div>
+      <div class="tiles" id="tiles"></div>
+      <div class="row" style="justify-content:center">
+        <button class="primary" id="checkBtn">Prüfen</button>
+        <button id="delBtn">⌫</button>
+        <button id="mixBtn">Mischen</button>
+      </div>
+      <p class="err" id="msg" style="text-align:center"></p>
+      <div class="found" id="found"></div>
+    </div>
+@@js
+{{include:terms.js}}
+{{include:words.js}}
+
+/* ===== Buchstabensalat: Logik ===== */
+// Wörterbuch: Wortliste plus alle einwortigen Begriffe (nur Buchstaben, 3–10 lang) aus begriffe.txt.
+const DICT = [...new Set([...parseWordList({{text:woerter.txt}}),
+  ...parseTermText({{text:begriffe.txt}}).map(([, t]) => t)])].filter((w) => /^[A-ZÄÖÜ]{3,10}$/.test(w));
+const DICT_SET = new Set(DICT);
+const LEVELS = { 1: 6, 2: 7, 3: 8, 4: 9, 5: 10 };     // Zahl der Buchstaben
+const MIN_WORDS = 8, SEED_BONUS = 50;
+
+// Lässt sich w aus den Buchstaben von pool bilden (jeder Buchstabe höchstens so oft wie vorhanden)?
+function formable(w, pool) {
+  const cnt = {};
+  for (const ch of pool) cnt[ch] = (cnt[ch] || 0) + 1;
+  for (const ch of w) if (!cnt[ch]--) return false;
+  return true;
+}
+
+// Punkte nach Wortlänge.
+function wordPoints(len) { return len >= 8 ? 100 : [0, 0, 0, 10, 20, 35, 50, 70][len]; }
+
+/* Runde erzeugen: ein zufälliges Wort aus dem Wörterbuch mit passender Länge als „Saatwort“,
+   aus dessen Buchstaben sich mindestens MIN_WORDS Wörter bilden lassen. Die Buchstaben werden gemischt.
+   Gleiches Codewort → gleiche Buchstaben für alle. */
+function generate(word, level) {
+  const len = LEVELS[level], rnd = seeded("buchstabensalat", word, level);
+  let best = null;
+  for (const seed of shuffle(DICT.filter((w) => w.length === len), rnd)) {
+    const all = DICT.filter((w) => formable(w, seed));
+    if (!best || all.length > best.all.length) best = { seed, all };
+    if (all.length >= MIN_WORDS) break;
+  }
+  return { seed: best.seed, all: best.all.sort((a, b) => a.length - b.length || a.localeCompare(b, "de")),
+           letters: shuffle([...best.seed], rnd) };
+}
+
+const GAME = {
+  id: "buchstabensalat",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 4) return null;
+    const level = parseLevel(f[0]), limit = parseLimit(f[1]), points = parseCount(f[2], "Punkte"), got = parseRatio(f[3], "Wörter");
+    return level && limit !== null && points !== null && got ? { level, limit, points, got: got[0], total: got[1] } : null;
+  },
+  group: (r) => levelText(r.level) + " · " + limitText(r.limit),
+  compare: (a, b) => (b.points - a.points) || (b.got - a.got),
+  columns: ["Punkte", "Wörter"],
+  cells: (r) => [String(r.points), r.got + "/" + r.total],
+};
+
+/* ===== Buchstabensalat: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // puz: Runde; picked: Indizes der angetippten Buchstaben (in Reihenfolge); found: gefundene Wörter.
+  let puz = null, picked = [], found = new Set(), points = 0, clk = null, playing = false;
+
+  UI.start((p) => {
+    puz = generate(p.word, p.level);
+    picked = []; found = new Set(); points = 0;
+    $("pts").textContent = "0"; $("count").textContent = "0/" + puz.all.length;
+    $("meta").textContent = levelText(p.level) + " · " + limitText(p.limit);
+    $("msg").textContent = "";
+    $("found").replaceChildren();
+    drawTiles();
+    playing = true;
+    clk = UI.clock($("clock"), p.limit, () => end());
+  });
+
+  // Buchstabenknöpfe neu aufbauen und das gebaute Wort anzeigen.
+  function drawTiles() {
+    $("tiles").replaceChildren(...puz.letters.map((ch, i) => {
+      const b = el("button", picked.includes(i) ? "used" : "", ch);
+      b.addEventListener("click", () => { pick(i); SFX.play("tap", 0.8 + 0.08 * picked.length); });
+      return b;
+    }));
+    $("current").textContent = picked.map((i) => puz.letters[i]).join("");
+  }
+
+  function pick(i) { if (playing && !picked.includes(i)) { picked.push(i); drawTiles(); } }
+  function back() { if (playing && picked.length) { picked.pop(); drawTiles(); } }
+
+  // Wort abgeben: mindestens 3 Buchstaben, im Wörterbuch, noch nicht gefunden.
+  function submit() {
+    if (!playing || !picked.length) return;
+    const w = picked.map((i) => puz.letters[i]).join(""), msg = (t) => ($("msg").textContent = t);
+    picked = []; drawTiles();
+    const no = (t) => { SFX.play("bad"); return msg(t); };
+    if (w.length < 3) return no("Mindestens 3 Buchstaben.");
+    if (found.has(w)) return no("„" + w + "“ hast du schon.");
+    if (!DICT_SET.has(w)) return no("„" + w + "“ steht nicht in der Wortliste.");
+    SFX.play(w.length === puz.seed.length ? "level" : "coin");
+    found.add(w);
+    const gain = wordPoints(w.length) + (w.length === puz.seed.length ? SEED_BONUS : 0);
+    points += gain;
+    msg("+" + gain + " für „" + w + "“");
+    $("pts").textContent = points; $("count").textContent = found.size + "/" + puz.all.length;
+    $("found").appendChild(el("span", w.length === puz.seed.length ? "seed" : "", w));
+    if (found.size === puz.all.length) end();
+  }
+
+  $("checkBtn").addEventListener("click", submit);
+  $("delBtn").addEventListener("click", back);
+  // Mischen ordnet nur die Anzeige neu; angetippte Buchstaben werden dabei zurückgelegt.
+  $("mixBtn").addEventListener("click", () => {
+    if (!playing) return;
+    picked = [];
+    for (let i = puz.letters.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [puz.letters[i], puz.letters[j]] = [puz.letters[j], puz.letters[i]]; }
+    drawTiles();
+  });
+
+  // Tastatur: Buchstabe tippt den ersten freien passenden Knopf an, Rücktaste nimmt zurück, Enter prüft.
+  document.addEventListener("keydown", (ev) => {
+    if (!playing || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    if (ev.key === "Enter") { ev.preventDefault(); return submit(); }
+    if (ev.key === "Backspace") { ev.preventDefault(); return back(); }
+    const ch = ev.key.toUpperCase(), i = puz.letters.findIndex((x, k) => x === ch && !picked.includes(k));
+    if (ch.length === 1 && i >= 0) { ev.preventDefault(); pick(i); }
+  });
+
+  // Spielende: alle möglichen Wörter zeigen, gefundene hervorgehoben.
+  function end() {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player, box = el("div", "found");
+    for (const w of puz.all) box.appendChild(el("span", w === puz.seed ? "seed" : found.has(w) ? "" : "miss", w));
+    UI.finish({
+      title: points + " Punkte!",
+      ok: true,
+      text: found.size + " von " + puz.all.length + " Wörtern gefunden (" + fmtTenths(t) + "). Deine Ergebniszeile:",
+      fields: [levelText(p.level), limitText(p.limit), points + " Punkte", found.size + "/" + puz.all.length + " Wörter"],
+      extra: UI.solution("Alle Wörter", "Blau: gefunden, gelb: das Wort aus allen Buchstaben, grau: nicht gefunden.", box),
+      delay: 300,
+    });
+  }
+})();

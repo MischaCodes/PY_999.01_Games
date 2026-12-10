@@ -1,0 +1,203 @@
+@@title Größer/Kleiner
+@@sub Ein Vergleichsquiz.
+@@known Higher or Lower
+@@genre Wissen
+@@css
+  /* Frage, darunter zwei große Wahlknöpfe nebeneinander (auf schmalen Schirmen untereinander).
+     .right/.wrong färben nach der Wahl; .val zeigt danach den Wert jedes Dings. */
+  .q { font-size: 1.15rem; font-weight: 600; text-align: center; margin: 4px 0 14px; min-height: 1.5em; }
+  .duel { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: stretch; }
+  @media (max-width: 420px) { .duel { grid-template-columns: 1fr; } }
+  .duel button { min-height: 110px; padding: 14px 12px; font-size: 1.1rem; touch-action: manipulation; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 6px; }
+  .duel button .val { font: 600 .95rem ui-monospace, Consolas, monospace; min-height: 1.2em; }
+  .duel button.right { background: var(--ok); border-color: var(--ok); color: var(--panel); opacity: 1; }
+  .duel button.wrong { background: var(--bad); border-color: var(--bad); color: var(--panel); opacity: 1; }
+  .gain { text-align: center; font-weight: 700; min-height: 1.5em; margin: 10px 0 0; }
+  .sol td.num { white-space: nowrap; }
+  /* Aufwertung: zwei Karten im Duell, richtig leuchtet, falsch wackelt */
+  .duel button { box-shadow: inset 0 -3px 0 rgba(0, 0, 0, .06), 0 2px 6px rgba(0, 0, 0, .06); }
+  .duel button.right { background: linear-gradient(135deg, var(--ok), color-mix(in srgb, var(--ok) 70%, var(--accent-2))); border-color: transparent;
+    box-shadow: 0 0 18px color-mix(in srgb, var(--ok) 45%, transparent); animation: uPop .35s; }
+  .duel button.wrong { background: linear-gradient(135deg, var(--bad), color-mix(in srgb, var(--bad) 70%, #000)); border-color: transparent; animation: uFlashBad .45s; }
+  .gain.ok { animation: uPop .35s; }
+  .duel button { font-weight: 700; background: linear-gradient(160deg, var(--panel), color-mix(in srgb, var(--accent) 10%, var(--cell))); }
+  .duel button:hover:not(:disabled) { transform: translateY(-3px); }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Platzhalter, 3. Satz, ab 4. Anzahl Fragen.
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in vergleich.txt. -->
+{{limit:3}}
+{{set:Reihen|10 Fragen|vergleich_eigene.txt}}
+{{example:Kaf3fe0e015|Zeitlimit 3 Minuten, 15 Fragen aus den Standard-Reihen (die 0 an 2. Stelle ist nur Platzhalter)}}
+@@rules
+        <li>Zu jeder Frage erscheinen <b>zwei Dinge</b>, zum Beispiel zwei Berge. Tippe das an, auf das die Frage zutrifft – also das größere, höhere, längere …</li>
+        <li>Tastatur: <kbd>←</kbd> oder <kbd>1</kbd> für links, <kbd>→</kbd> oder <kbd>2</kbd> für rechts.</li>
+        <li>Richtig: 50 Punkte plus bis zu 50 für Schnelligkeit (wer innerhalb von 6 Sekunden antwortet). Falsch: 0. Nach jeder Antwort siehst du die Werte.</li>
+        <li>Wer die meisten Punkte hat, gewinnt; bei Gleichstand die kürzere Zeit.</li>
+@@game
+    <!-- Kopf mit Uhr, Fragennummer und Punkten; darunter die Frage und die beiden Wahlknöpfe. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Frage <b id="num">1</b> · Punkte <b id="pts">0</b></div>
+      </div>
+      <p class="q" id="question"></p>
+      <div class="duel">
+        <button id="opt0"><span class="txt"></span><span class="val"></span></button>
+        <button id="opt1"><span class="txt"></span><span class="val"></span></button>
+      </div>
+      <p class="gain" id="gain"></p>
+    </div>
+@@js
+{{include:wordsource.js}}
+{{include:compare.js}}
+
+/* ===== Größer/Kleiner: Logik ===== */
+// Fragen je Runde ohne Anzahl im Codewort; FAST_MS: bis zu dieser Antwortzeit gibt es Zeitbonus.
+const DEFAULT_COUNT = 10, FAST_MS = 6000;
+const STD_ROWS = parseCompareText({{text:vergleich.txt}}), OWN_ROWS = parseCompareText({{text:vergleich_eigene.txt}});
+
+// Alle möglichen Fragen eines Satzes: je Reihe jedes Paar von Dingen mit verschiedenen Zahlen.
+function allPairs(rows) {
+  const out = [];
+  rows.forEach((row, r) => {
+    for (let i = 0; i < row.items.length; i++)
+      for (let j = i + 1; j < row.items.length; j++) if (row.items[i][1] !== row.items[j][1]) out.push([r, i, j]);
+  });
+  return out;
+}
+
+// Satz und Anzahl aus dem Codewort (siehe wordSource); liefert { tag, rows, count } oder einen Fehlertext.
+function compareSource(word) {
+  const own = wordCode(word).set === 1, rows = own ? OWN_ROWS : STD_ROWS;
+  const s = wordSource(word, allPairs(STD_ROWS).length, allPairs(OWN_ROWS).length, DEFAULT_COUNT, "Vergleiche", "vergleich_eigene.txt");
+  if (typeof s === "string") return s;
+  return { tag: own ? contentTag(OWN_ROWS) : "Standard", rows, count: s.count };
+}
+
+/* Fragen aus dem Codewort: die Paare gemischt, dabei möglichst abwechselnd aus verschiedenen Reihen
+   (erst je Reihe ein Paar, dann das nächste …), links/rechts zufällig. Gleiches Codewort → gleiche Fragen. */
+function generate(word, src) {
+  const rnd = seeded("vergleich", word, src.tag), byRow = new Map();
+  for (const p of shuffle(allPairs(src.rows), rnd)) {
+    if (!byRow.has(p[0])) byRow.set(p[0], []);
+    byRow.get(p[0]).push(p);
+  }
+  const lists = shuffle([...byRow.values()], rnd), picked = [];
+  for (let k = 0; picked.length < src.count; k++) for (const l of lists) if (k < l.length && picked.length < src.count) picked.push(l[k]);
+  return shuffle(picked, rnd).map(([r, i, j]) => {
+    const row = src.rows[r], pair = rnd() < 0.5 ? [row.items[i], row.items[j]] : [row.items[j], row.items[i]];
+    return { ask: row.ask, unit: row.unit, pair, right: pair[0][1] > pair[1][1] ? 0 : 1 };
+  });
+}
+
+// Punkte für eine richtige Antwort: 50 sicher, dazu bis zu 50 Zeitbonus (sofort 100, nach 6 s nur noch 50).
+function answerPoints(ms) { return 50 + Math.round(50 * Math.max(0, 1 - ms / FAST_MS)); }
+
+/* Beschreibung für common.js. Ergebniszeile: <n> Fragen <Satz> | Limit | n Punkte | x/y richtig | Zeit.
+   Rangliste: mehr Punkte zuerst, dann kürzere Zeit. */
+const GAME = {
+  id: "vergleich",
+  parse(f) {
+    if (f.length !== 5) return null;
+    const set = /^(\d+) Fragen (Standard|Datei [0-9A-Z]{4})$/.exec(f[0]), limit = parseLimit(f[1]);
+    const points = parseCount(f[2], "Punkte"), ok = parseRatio(f[3], "richtig"), tenths = parseTenths(f[4]);
+    return set && limit !== null && points !== null && ok && tenths !== null
+      ? { count: Number(set[1]), set: set[2], limit, points, right: ok[0], total: ok[1], tenths } : null;
+  },
+  group: (r) => r.count + " Fragen " + r.set + " · " + limitText(r.limit),
+  compare: (a, b) => (b.points - a.points) || (a.tenths - b.tenths),
+  columns: ["Punkte", "Richtig", "Zeit"],
+  cells: (r) => [String(r.points), r.right + "/" + r.total, fmtTenths(r.tenths)],
+};
+
+/* ===== Größer/Kleiner: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // qs: Fragen; idx: aktuelle Frage; picks: gewählte Seite je Frage; busy: Pause nach dem Antworten.
+  let qs = [], idx = 0, picks = [], points = 0, right = 0, tag = "", shownAt = 0, clk = null, playing = false, busy = false;
+  const btns = [$("opt0"), $("opt1")];
+  btns.forEach((b, i) => b.addEventListener("click", () => pick(i)));
+
+  UI.start((p) => {
+    const src = compareSource(p.word);
+    if (typeof src === "string") return src;
+    tag = src.count + " Fragen " + src.tag;
+    qs = generate(p.word, src);
+    idx = 0; picks = []; points = 0; right = 0;
+    $("pts").textContent = "0";
+    $("meta").textContent = tag + " · " + limitText(p.limit);
+    playing = true;
+    showQ();
+    clk = UI.clock($("clock"), p.limit, () => end());
+  });
+
+  // Frage zeigen: beide Knöpfe mit den Dingen, Werte noch leer.
+  function showQ() {
+    const q = qs[idx];
+    busy = false;
+    $("num").textContent = idx + 1 + "/" + qs.length;
+    $("question").textContent = q.ask;
+    $("gain").textContent = "";
+    btns.forEach((b, i) => {
+      b.className = ""; b.disabled = false;
+      b.querySelector(".txt").textContent = q.pair[i][0];
+      b.querySelector(".val").textContent = "";
+    });
+    shownAt = performance.now();
+  }
+
+  // Seite i wählen: Werte zeigen, richtige Seite grün, Punkte gutschreiben, weiter.
+  function pick(i) {
+    if (!playing || busy) return;
+    busy = true;
+    const q = qs[idx], ok = i === q.right;
+    picks.push(i);
+    btns.forEach((b, j) => {
+      b.disabled = true;
+      b.querySelector(".val").textContent = valueText(q.pair[j][1], q.unit);
+      if (j === q.right) b.className = "right"; else if (j === i) b.className = "wrong";
+    });
+    SFX.play(ok ? "good" : "bad");
+    if (ok) {
+      const gain = answerPoints(performance.now() - shownAt);
+      points += gain; right++;
+      $("pts").textContent = points;
+      $("gain").textContent = "+" + gain; $("gain").className = "gain ok";
+    } else { $("gain").textContent = "Leider falsch"; $("gain").className = "gain bad"; }
+    setTimeout(() => { if (!playing) return; if (++idx < qs.length) showQ(); else end(); }, ok ? 1100 : 1900);
+  }
+
+  document.addEventListener("keydown", (ev) => {
+    if (!playing || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    const i = { ArrowLeft: 0, "1": 0, ArrowRight: 1, "2": 1 }[ev.key];
+    if (i !== undefined) { ev.preventDefault(); pick(i); }
+  });
+
+  // Spielende: alle Fragen mit beiden Werten und der eigenen Wahl.
+  function end() {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player;
+    const tbl = el("table", "sol"), head = el("tr");
+    for (const h of ["Frage", "Richtig", "Andere", "Du"]) head.appendChild(el("th", "", h));
+    tbl.appendChild(el("thead")).appendChild(head);
+    const body = tbl.appendChild(el("tbody"));
+    qs.forEach((q, i) => {
+      const tr = body.appendChild(el("tr")), a = q.pair[q.right], b = q.pair[1 - q.right];
+      tr.appendChild(el("td", "", q.ask));
+      tr.appendChild(el("td", "", a[0] + " (" + valueText(a[1], q.unit) + ")"));
+      tr.appendChild(el("td", "", b[0] + " (" + valueText(b[1], q.unit) + ")"));
+      const mine = i < picks.length ? (picks[i] === q.right ? "✓" : "✗") : "–";
+      tr.appendChild(el("td", mine === "✓" ? "ok" : "bad", mine));
+    });
+    UI.finish({
+      title: points + " Punkte!",
+      ok: idx >= qs.length,
+      text: (idx < qs.length ? "Zeit abgelaufen. " : "") + right + " von " + qs.length + " richtig. Deine Ergebniszeile:",
+      fields: [tag, limitText(p.limit), points + " Punkte", right + "/" + qs.length + " richtig", fmtTenths(t)],
+      extra: UI.solution("Alle Fragen", "", tbl),
+      delay: 200,
+    });
+  }
+})();

@@ -1,0 +1,78 @@
+# Sprichwörter für Lückentext (lueckentext.html) – eingebauter Standardsatz.
+#
+# Eine Zeile je Sprichwort. Lücken entstehen nur in Wörtern mit mindestens 4 Buchstaben.
+# Höchstens 80 Zeichen je Zeile. # am Anfang = Kommentar.
+# Nach einer Änderung: python3 build.py lueckentext
+
+Morgenstund hat Gold im Mund.
+Wer zuletzt lacht, lacht am besten.
+Ohne Fleiß kein Preis.
+Übung macht den Meister.
+Der Apfel fällt nicht weit vom Stamm.
+Reden ist Silber, Schweigen ist Gold.
+Lügen haben kurze Beine.
+Aller Anfang ist schwer.
+Wer rastet, der rostet.
+Viele Köche verderben den Brei.
+Kleider machen Leute.
+Wer anderen eine Grube gräbt, fällt selbst hinein.
+Der frühe Vogel fängt den Wurm.
+Hunde, die bellen, beißen nicht.
+Was du heute kannst besorgen, das verschiebe nicht auf morgen.
+Wo ein Wille ist, ist auch ein Weg.
+Stille Wasser sind tief.
+Eile mit Weile.
+Not macht erfinderisch.
+Steter Tropfen höhlt den Stein.
+Wer nicht wagt, der nicht gewinnt.
+Ende gut, alles gut.
+Gut Ding will Weile haben.
+Kommt Zeit, kommt Rat.
+Den Wald vor lauter Bäumen nicht sehen.
+Es ist nicht alles Gold, was glänzt.
+Der Ton macht die Musik.
+Geteiltes Leid ist halbes Leid.
+Geduld bringt Rosen.
+Wer im Glashaus sitzt, sollte nicht mit Steinen werfen.
+Einem geschenkten Gaul schaut man nicht ins Maul.
+Wie man in den Wald hineinruft, so schallt es heraus.
+Lieber den Spatz in der Hand als die Taube auf dem Dach.
+Was Hänschen nicht lernt, lernt Hans nimmermehr.
+Wer A sagt, muss auch B sagen.
+Man soll den Tag nicht vor dem Abend loben.
+In der Kürze liegt die Würze.
+Doppelt genäht hält besser.
+Ein Unglück kommt selten allein.
+Eine Hand wäscht die andere.
+Jeder ist seines Glückes Schmied.
+Neue Besen kehren gut.
+Ordnung ist das halbe Leben.
+Probieren geht über Studieren.
+Scherben bringen Glück.
+Vorsicht ist die Mutter der Porzellankiste.
+Wer den Pfennig nicht ehrt, ist des Talers nicht wert.
+Wer zu spät kommt, den bestraft das Leben.
+Zeit ist Geld.
+Andere Länder, andere Sitten.
+Auch ein blindes Huhn findet mal ein Korn.
+Besser spät als nie.
+Das Auge isst mit.
+Der Klügere gibt nach.
+Die Katze lässt das Mausen nicht.
+Durch Schaden wird man klug.
+Gelegenheit macht Diebe.
+Hochmut kommt vor dem Fall.
+Irren ist menschlich.
+Kleinvieh macht auch Mist.
+Liebe geht durch den Magen.
+Morgen, morgen, nur nicht heute, sagen alle faulen Leute.
+Rom wurde auch nicht an einem Tag erbaut.
+Schuster, bleib bei deinem Leisten.
+Sich regen bringt Segen.
+Unverhofft kommt oft.
+Was lange währt, wird endlich gut.
+Wer suchet, der findet.
+Wissen ist Macht.
+Wenn zwei sich streiten, freut sich der Dritte.
+Wer Wind sät, wird Sturm ernten.
+Viele Wege führen nach Rom.

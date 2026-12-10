@@ -1,0 +1,14 @@
+# Eigene Begriffe für begriffe.html
+#
+# Gleiches Format wie begriffe.txt:  Thema: Begriff, Begriff, …
+#   Ohne „Thema:“ gilt das Thema „Allgemein“.
+#   Begriffe: Buchstaben (auch Ä Ö Ü ß), Leerzeichen und Bindestrich, höchstens 30 Zeichen.
+# Zeilen mit # am Anfang und Leerzeilen werden übergangen.
+#
+# Gespielt werden sie über das Codewort: 3. Ziffer 1 = Begriffe aus dieser Datei, 0 = aus begriffe.txt;
+# die Ziffern danach = Anzahl (siehe <spiel>.txt im Ordner des Genres).
+# Nach Änderungen neu bauen:
+#   python3 build.py begriffe
+#
+# Beispiele (zum Verwenden das # entfernen):
+# Projekt: Abnahmetest, Meilenstein, Lastenheft

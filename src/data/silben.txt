@@ -1,0 +1,33 @@
+# Wörter mit Silbentrennung für Silbenbau (silbenbau.html) – eingebauter Standardsatz.
+#
+# Ein oder mehrere Wörter je Zeile, durch Leerzeichen oder Kommas getrennt; die Silben mit Bindestrich, z. B. FENS-TER.
+# Nur Wörter mit 2 bis 4 Silben, Großbuchstaben (Umlaute erlaubt, ß als SS). # am Anfang = Kommentar.
+# Im Spiel zählt jedes Wort dieser Liste, das sich aus den gezeigten Silben bauen lässt.
+# Nach einer Änderung: python3 build.py silbenbau
+
+# Tiere
+KAT-ZE HA-SE LÖ-WE TI-GER VO-GEL ZE-BRA AF-FE ZIE-GE KÜ-KEN HÜH-NER EN-TE HAMS-TER BI-BER OT-TER
+RAU-PE KÄ-FER BIE-NE SPIN-NE SCHNE-CKE DEL-FIN MU-SCHEL KRAB-BE EIS-BÄR
+PIN-GU-IN GI-RAF-FE KRO-KO-DIL KA-NIN-CHEN PA-PA-GEI SCHMET-TER-LING
+
+# Essen und Küche
+AP-FEL BIR-NE KÄ-SE BUT-TER ZU-CKER GUR-KE ZWIE-BEL KNOB-LAUCH SA-LAT NU-DEL PIZ-ZA SUP-PE KU-CHEN TOR-TE
+TO-MA-TE KAR-TOF-FEL BA-NA-NE ME-LO-NE ZI-TRO-NE PA-PRI-KA SCHO-KO-LA-DE
+TEL-LER GA-BEL LÖF-FEL MES-SER TAS-SE KAN-NE
+
+# Haus und Garten
+GAR-TEN FENS-TER TÜ-RE LAM-PE SPIE-GEL KIS-SEN DE-CKE BO-DEN KEL-LER KER-ZE BLU-ME RO-SE TUL-PE
+
+# Wetter und Natur
+SON-NE WOL-KE RE-GEN WIN-TER SOM-MER FRÜH-LING WAS-SER FEU-ER HIM-MEL STER-NE IN-SEL HA-FEN AN-KER
+PLA-NET KO-MET RA-KE-TE
+
+# Menschen und Berufe
+MUT-TER VA-TER ON-KEL TAN-TE NEF-FE KÖ-NIG RIT-TER DRA-CHE RIE-SE BÄ-CKER MAU-RER MA-LER LEH-RER FAH-RER
+
+# Unterwegs
+AU-TO FAHR-RAD ROL-LER BAG-GER TRAK-TOR SE-GEL LEUCHT-TURM BRÜ-CKE STRAS-SE
+
+# Musik und Freizeit
+GEI-GE TROM-MEL FLÖ-TE HAR-FE PAU-KE OR-GEL KLA-VIER TU-BA GI-TAR-RE TEN-NIS FUSS-BALL KI-NO KON-ZERT
+KA-LEN-DER COM-PU-TER TE-LE-FON KA-ME-RA HO-SE NA-SE TA-SCHE SCHU-LE

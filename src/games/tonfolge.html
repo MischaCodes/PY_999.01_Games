@@ -1,0 +1,168 @@
+@@title Tonfolge
+@@sub Ein Merkspiel mit Farben und Tönen.
+@@known Senso
+@@genre Gedächtnis
+@@css
+  /* Felder als Raster farbiger Knöpfe mit Symbol (auch ohne Farbsehen unterscheidbar).
+     .on = leuchtet gerade (beim Vorspielen oder Antippen). */
+  .pads { display: grid; gap: 10px; width: min(100%, 380px); margin: 0 auto; }
+  .pads button { aspect-ratio: 1; border: none; border-radius: 16px; font-size: clamp(1.4rem, 7vw, 2.2rem); color: rgba(255, 255, 255, .85);
+    opacity: .45; transition: opacity .08s, transform .08s; touch-action: manipulation; }
+  .pads button.on { opacity: 1; transform: scale(1.04); box-shadow: 0 0 22px currentColor; }
+  .pads.locked button { cursor: default; }
+  .state { text-align: center; font-weight: 700; min-height: 1.5em; margin: 0 0 10px; }
+  /* Aufwertung: Felder wie leuchtende Glasknöpfe */
+  .pads button { box-shadow: inset 0 3px 0 rgba(255, 255, 255, .35), inset 0 -5px 0 rgba(0, 0, 0, .2), 0 4px 10px rgba(0, 0, 0, .2);
+    background-image: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, .35), transparent 55%); }
+  .pads button.on { box-shadow: 0 0 28px currentColor, 0 0 8px #fff, inset 0 3px 0 rgba(255, 255, 255, .5); filter: brightness(1.2); }
+@@setup
+<!-- Ziffern im Codewort: 1. Platzhalter (kein Zeitlimit), 2. Spielstärke (Zahl der Felder, Tempo).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in tonfolge.txt. -->
+{{levels:4 Felder · langsam|4 Felder · flott|6 Felder · flott|6 Felder · schnell|9 Felder · schnell}}
+{{example:Kaf0fe2e|Stärke 2 (4 Felder · flott) (die 0 vorne ist nur Platzhalter)}}
+@@rules
+        <li>Die Felder leuchten nacheinander auf, jedes mit eigenem Ton. Danach tippst du die <b>Folge</b> in derselben Reihenfolge nach.</li>
+        <li>Stimmt sie, kommt die nächste Folge – genauso, nur um einen Schritt länger.</li>
+        <li>Beim ersten Fehler ist Schluss. Gewertet wird die längste richtig nachgespielte Folge.</li>
+        <li>Tastatur: Ziffern 1–9 (Felder von links oben nach rechts unten). Den Ton kannst du unten ausschalten.</li>
+@@game
+    <!-- Kopf mit Länge der Folge; darunter Hinweis, Felder (per JS) und Tonschalter. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta"><span id="meta"></span><br>Folge mit <b id="len">1</b> Tönen</div>
+      </div>
+      <p class="state" id="state"></p>
+      <div class="pads" id="pads"></div>
+      <div class="row" style="justify-content:center"><button id="soundBtn">🔊 Ton an</button></div>
+    </div>
+@@js
+/* ===== Tonfolge: Logik ===== */
+// Spielstärke → Zahl der Felder, Leuchtdauer und Pause zwischen zwei Tönen beim Vorspielen (ms).
+const LEVELS = { 1: { pads: 4, on: 620, gap: 220 }, 2: { pads: 4, on: 460, gap: 170 }, 3: { pads: 6, on: 460, gap: 170 },
+                 4: { pads: 6, on: 360, gap: 140 }, 5: { pads: 9, on: 340, gap: 130 } };
+const MAX_LEN = 60;
+// Je Feld Farbe, Symbol und Tonhöhe (Hz, Töne einer Dur-Tonleiter).
+const PADS = [["--p1", "●", 262], ["--p2", "▲", 294], ["--p3", "■", 330], ["--p5", "◆", 349], ["--p6", "★", 392],
+              ["--p4", "♥", 440], ["--accent", "✚", 494], ["--warn", "⬟", 523], ["--ok", "☾", 587]];
+
+// Die ganze Folge steht von Anfang an fest (aus dem Codewort): Runde k spielt die ersten k Töne.
+// Nie dreimal hintereinander dasselbe Feld – das wäre schwer zu erkennen.
+function generate(word, level) {
+  const n = LEVELS[level].pads, rnd = seeded("tonfolge", word, level), seq = [];
+  while (seq.length < MAX_LEN) {
+    const v = randInt(rnd, n);
+    if (seq.length >= 2 && seq[seq.length - 1] === v && seq[seq.length - 2] === v) continue;
+    seq.push(v);
+  }
+  return seq;
+}
+
+const GAME = {
+  id: "tonfolge",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 2) return null;
+    const level = parseLevel(f[0]), len = parseCount(f[1], "Töne");
+    return level && len !== null ? { level, len } : null;
+  },
+  group: (r) => levelText(r.level),
+  compare: (a, b) => b.len - a.len,
+  columns: ["Längste Folge"],
+  cells: (r) => [r.len + " Töne"],
+};
+
+/* ===== Tonfolge: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // seq: ganze Folge; len: Länge der aktuellen Runde; pos: wie viele Töne schon nachgespielt;
+  // best: längste geschaffte Folge; listening: Spieler ist dran; audio: Tonerzeugung (Web Audio).
+  let cfg = null, seq = [], len = 1, pos = 0, best = 0, playing = false, listening = false, btns = [], audio = null, sound = true, timers = [];
+
+  // Kurzen Ton spielen: Sinuston mit weichem Ein- und Ausblenden.
+  function beep(i, ms) {
+    if (!sound || !audio || !SFX.on) return;
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
+    o.frequency.value = PADS[i][2]; o.type = "triangle";
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.22, t + 0.02); g.gain.linearRampToValueAtTime(0, t + ms / 1000);
+    o.connect(g).connect(audio.destination);
+    o.start(t); o.stop(t + ms / 1000 + 0.05);
+  }
+
+  // Feld i kurz leuchten lassen (mit Ton).
+  function flash(i, ms) {
+    btns[i].classList.add("on"); beep(i, ms);
+    timers.push(setTimeout(() => btns[i].classList.remove("on"), ms));
+  }
+
+  // Start (aus dem Klick auf „Start“ – nur dann darf der Browser Töne erzeugen): Felder aufbauen, erste Folge vorspielen.
+  UI.start((p) => {
+    timers.forEach(clearTimeout); timers = [];          // Reste einer früheren Partie (Dauerbetrieb) verwerfen
+    cfg = LEVELS[p.level];
+    seq = generate(p.word, p.level);
+    len = 1; best = 0;
+    try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); } catch { audio = null; }
+    $("meta").textContent = levelText(p.level);
+    $("score").textContent = "0";
+    const cols = cfg.pads === 4 ? 2 : 3, cs = getComputedStyle(document.documentElement);
+    $("pads").style.gridTemplateColumns = "repeat(" + cols + ", 1fr)";
+    btns = PADS.slice(0, cfg.pads).map(([v, sym], i) => {
+      const b = el("button", "", sym);
+      b.style.background = cs.getPropertyValue(v).trim();
+      b.setAttribute("aria-label", "Feld " + (i + 1));
+      b.addEventListener("pointerdown", (ev) => { ev.preventDefault(); press(i); });
+      return b;
+    });
+    $("pads").replaceChildren(...btns);
+    playing = true;
+    timers.push(setTimeout(playBack, 700));
+  });
+
+  // Die ersten len Töne vorspielen, danach ist der Spieler dran.
+  function playBack() {
+    if (!playing) return;
+    listening = false; pos = 0;
+    $("pads").classList.add("locked");
+    $("len").textContent = len;
+    $("state").textContent = "Gut zuhören …";
+    for (let k = 0; k < len; k++) timers.push(setTimeout(() => flash(seq[k], cfg.on), k * (cfg.on + cfg.gap)));
+    timers.push(setTimeout(() => { if (!playing) return; listening = true; $("pads").classList.remove("locked"); $("state").textContent = "Du bist dran!"; },
+      len * (cfg.on + cfg.gap)));
+  }
+
+  // Feld antippen: richtig → weiter; Folge komplett → nächste, längere Folge; falsch → Spielende.
+  function press(i) {
+    if (!playing || !listening) return;
+    flash(i, 220);
+    if (i !== seq[pos]) return end(i);
+    if (++pos < len) return;
+    best = len;
+    $("score").textContent = best;
+    listening = false;
+    $("state").textContent = "Richtig!";
+    if (len >= MAX_LEN) return end(-1);
+    len++;
+    timers.push(setTimeout(playBack, 900));
+  }
+
+  document.addEventListener("keydown", (ev) => {
+    const n = Number(ev.key);
+    if (playing && n >= 1 && n <= btns.length) { ev.preventDefault(); press(n - 1); }
+  });
+
+  $("soundBtn").addEventListener("click", () => { sound = !sound; $("soundBtn").textContent = sound ? "🔊 Ton an" : "🔇 Ton aus"; });
+
+  // Spielende: richtiges Feld kurz zeigen, Ergebnis.
+  function end(wrong) {
+    if (!playing) return;
+    playing = false; listening = false;
+    if (wrong >= 0) { $("state").textContent = "Leider falsch – richtig wäre " + PADS[seq[pos]][1] + " gewesen."; flash(seq[pos], 900); }
+    const p = UI.player;
+    UI.finish({
+      title: best + (best === 1 ? " Ton" : " Töne") + " gemerkt!",
+      text: "Deine längste richtig nachgespielte Folge. Deine Ergebniszeile:",
+      fields: [levelText(p.level), best + " Töne"],
+      delay: 1600,
+    });
+  }
+})();

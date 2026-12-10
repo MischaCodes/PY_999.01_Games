@@ -1,0 +1,195 @@
+@@title Wegweiser
+@@sub Ein Merkspiel mit Wegen.
+@@genre Gedächtnis
+@@css
+  /* Raster; beim Einprägen zeigen die Felder des Weges Pfeile (.arrow), das Startfeld ist markiert (.start).
+     Beim Nachlaufen: .walked = schon gelaufen, .here = aktuelle Position, .bad = falscher Schritt, .was = richtiger Weg. */
+  .grid { display: grid; gap: 6px; width: min(100%, 400px); margin: 0 auto; }
+  .grid button { aspect-ratio: 1; padding: 0; border-radius: 10px; font-size: clamp(1.1rem, 6vw, 1.8rem); line-height: 1; touch-action: manipulation; }
+  .grid button:disabled { opacity: 1; cursor: default; }
+  .grid button.start { border: 3px solid var(--accent); }
+  .grid button.arrow { background: var(--accent-soft); color: var(--accent); }
+  .grid button.walked { background: var(--accent-soft); color: var(--accent); }
+  .grid button.here { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .grid button.goal { background: var(--ok); border-color: var(--ok); color: var(--panel); }
+  .grid button.bad { background: var(--bad); border-color: var(--bad); color: var(--panel); }
+  .grid button.was { border: 3px solid var(--ok); color: var(--ok); }
+  .ask { text-align: center; font-size: 1.1rem; font-weight: 700; min-height: 1.6em; margin: 0 0 10px; }
+  .bar { height: 6px; border-radius: 3px; background: var(--accent); margin: 0 auto 12px; width: 100%; transform-origin: left; }
+  /* Aufwertung: Felder mit Relief, Weg leuchtet */
+  .grid button { background: linear-gradient(160deg, var(--panel), var(--cell)); box-shadow: inset 0 2px 0 rgba(255, 255, 255, .5), inset 0 -3px 0 rgba(0, 0, 0, .08), 0 2px 5px rgba(0, 0, 0, .08); }
+  .grid button.arrow, .grid button.walked { background: linear-gradient(160deg, var(--accent-soft), color-mix(in srgb, var(--accent) 25%, var(--cell))); }
+  .grid button.here { background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 55%, transparent); }
+  .grid button.goal { background: linear-gradient(135deg, var(--ok), color-mix(in srgb, var(--ok) 70%, var(--accent-2))); box-shadow: 0 0 16px color-mix(in srgb, var(--ok) 50%, transparent); animation: uPop .35s; }
+  .grid button.bad { background: linear-gradient(135deg, var(--bad), color-mix(in srgb, var(--bad) 70%, #000)); animation: uFlashBad .45s; }
+  .bar { background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+@@setup
+<!-- Ziffern im Codewort: 1. Platzhalter (kein Zeitlimit), 2. Spielstärke (Raster, Weglänge, Zeit zum Einprägen).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in wegweiser.txt. -->
+{{levels:4×4 · Wege ab 3 Schritten|5×5 · ab 4 Schritten|5×5 · ab 5 Schritten|6×6 · ab 6 Schritten|6×6 · ab 8 Schritten}}
+{{example:Kaf0fe2e|Stärke 2 (5×5, Wege ab 4 Schritten) (die 0 vorne ist nur Platzhalter)}}
+@@rules
+        <li>Auf dem Raster erscheint ein <b>Weg aus Pfeilen</b>, der am umrandeten Feld beginnt. Präg ihn dir ein.</li>
+        <li>Dann verschwinden die Pfeile. Lauf den Weg aus dem Kopf nach: Tippe Schritt für Schritt das jeweils nächste Feld an – oder nimm die Pfeiltasten.</li>
+        <li>Fünf Wege, jeder einen Schritt länger. Je richtigem Schritt 10 Punkte, für einen ganzen Weg 30 extra. Beim ersten falschen Schritt endet der Weg, und du siehst ihn noch einmal.</li>
+        <li>Wer die meisten Punkte hat, gewinnt; bei Gleichstand zählen mehr ganze Wege. Ein Zeitlimit gibt es nicht.</li>
+@@game
+    <!-- Kopf mit Punkten und Wegnummer; darunter Hinweis, Zeitbalken beim Einprägen und das Raster. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta"><span id="meta"></span><br>Weg <b id="num">1</b> · ganz <b id="full">0</b></div>
+      </div>
+      <p class="ask" id="ask"></p>
+      <div class="bar" id="bar"></div>
+      <div class="grid" id="grid"></div>
+    </div>
+@@js
+/* ===== Wegweiser: Logik ===== */
+// Spielstärke → Kantenlänge n, Schritte des ersten Weges, Sekunden zum Einprägen (plus 0,4 s je Schritt).
+const LEVELS = { 1: { n: 4, len: 3, show: 2.5 }, 2: { n: 5, len: 4, show: 2.5 }, 3: { n: 5, len: 5, show: 2 }, 4: { n: 6, len: 6, show: 2 }, 5: { n: 6, len: 8, show: 1.5 } };
+const ROUNDS = 5, STEP_POINTS = 10, FULL_BONUS = 30;
+// Richtungen: Zeilen-/Spaltenschritt, Pfeil und Taste.
+const DIRS = [[-1, 0, "↑", "ArrowUp"], [0, 1, "→", "ArrowRight"], [1, 0, "↓", "ArrowDown"], [0, -1, "←", "ArrowLeft"]];
+
+/* Fünf Wege aus dem Codewort: zufälliger Startpunkt, dann Schritt für Schritt in ein noch nicht besuchtes
+   Nachbarfeld (der Weg kreuzt sich nie). Weg r hat len + r Schritte; findet sich keiner, wird neu gewürfelt.
+   Ergebnis je Weg: Liste der Felder (Index im Raster), das erste ist der Start. */
+function generate(word, level) {
+  const { n, len } = LEVELS[level], rnd = seeded("wegweiser", word, level);
+  return Array.from({ length: ROUNDS }, (_, r) => {
+    for (;;) {
+      const path = [randInt(rnd, n * n)];
+      while (path.length <= len + r) {
+        const c = path[path.length - 1], options = [];
+        for (const [dr, dc] of DIRS) {
+          const rr = Math.floor(c / n) + dr, cc = (c % n) + dc, k = rr * n + cc;
+          if (rr >= 0 && rr < n && cc >= 0 && cc < n && !path.includes(k)) options.push(k);
+        }
+        if (!options.length) break;
+        path.push(options[randInt(rnd, options.length)]);
+      }
+      if (path.length > len + r) return path;
+    }
+  });
+}
+
+// Pfeil vom Feld a zum Nachbarfeld b.
+function arrow(a, b, n) { const d = DIRS.find(([dr, dc]) => a + dr * n + dc === b && Math.abs((a % n) - (b % n)) <= 1); return d ? d[2] : ""; }
+
+const GAME = {
+  id: "wegweiser",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 3) return null;
+    const level = parseLevel(f[0]), points = parseCount(f[1], "Punkte"), full = parseRatio(f[2], "ganze Wege");
+    return level && points !== null && full ? { level, points, full: full[0], total: full[1] } : null;
+  },
+  group: (r) => levelText(r.level),
+  compare: (a, b) => (b.points - a.points) || (b.full - a.full),
+  columns: ["Punkte", "Ganze Wege"],
+  cells: (r) => [String(r.points), r.full + "/" + r.total],
+};
+
+/* ===== Wegweiser: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // paths: Wege; idx: aktueller Weg; at: Schritte, die schon gelaufen sind; phase: „show“, „walk“ oder „wait“.
+  let cfg = null, paths = [], idx = 0, at = 0, points = 0, full = 0, btns = [], phase = "wait", playing = false, timers = [];
+
+  UI.start((p) => {
+    timers.forEach(clearTimeout); timers = [];
+    cfg = LEVELS[p.level];
+    paths = generate(p.word, p.level);
+    idx = 0; points = 0; full = 0;
+    $("score").textContent = "0"; $("full").textContent = "0";
+    $("meta").textContent = levelText(p.level);
+    $("grid").style.gridTemplateColumns = "repeat(" + cfg.n + ", 1fr)";
+    btns = Array.from({ length: cfg.n * cfg.n }, (_, i) => { const b = el("button", ""); b.addEventListener("click", () => step(i)); return b; });
+    $("grid").replaceChildren(...btns);
+    playing = true;
+    showPath();
+  });
+
+  // Weg mit Pfeilen zeigen (das letzte Feld bekommt einen Punkt als Ziel), dann ausblenden.
+  function showPath() {
+    const P = paths[idx], secs = cfg.show + 0.4 * (P.length - 1);
+    phase = "show"; at = 0;
+    $("num").textContent = idx + 1 + "/" + ROUNDS;
+    $("ask").textContent = "Einprägen! " + (P.length - 1) + " Schritte";
+    clear();
+    P.forEach((c, k) => { btns[c].textContent = k < P.length - 1 ? arrow(c, P[k + 1], cfg.n) : "●"; btns[c].classList.add("arrow"); });
+    btns[P[0]].classList.add("start");
+    const bar = $("bar");
+    bar.style.transition = "none"; bar.style.transform = "scaleX(1)"; void bar.offsetWidth;
+    bar.style.transition = "transform " + secs + "s linear"; bar.style.transform = "scaleX(0)";
+    timers.push(setTimeout(walk, secs * 1000));
+  }
+
+  function clear() { btns.forEach((b) => { b.className = ""; b.textContent = ""; b.disabled = true; }); }
+
+  // Nachlaufen: nur das Startfeld bleibt markiert.
+  function walk() {
+    if (!playing) return;
+    phase = "walk";
+    clear();
+    btns.forEach((b) => (b.disabled = false));
+    btns[paths[idx][0]].className = "start here";
+    $("ask").textContent = "Lauf den Weg nach!";
+  }
+
+  // Feld i antippen: richtig, wenn es das nächste Feld des Weges ist; Nicht-Nachbarn werden übergangen.
+  function step(i) {
+    if (!playing || phase !== "walk") return;
+    const P = paths[idx], cur = P[at], n = cfg.n;
+    if (!arrow(cur, i, n)) return;
+    btns[cur].classList.remove("here"); btns[cur].classList.add("walked");
+    btns[cur].textContent = arrow(cur, i, n);
+    if (i === P[at + 1]) {
+      at++; points += STEP_POINTS;
+      SFX.play(at === P.length - 1 ? "level" : "pop", 0.9 + 0.08 * at);
+      if (at === P.length - 1) {
+        points += FULL_BONUS; full++;
+        btns[i].className = "goal"; btns[i].textContent = "●";
+        $("ask").textContent = "Geschafft! +" + (STEP_POINTS + FULL_BONUS);
+        $("full").textContent = full;
+        return done(1100);
+      }
+      btns[i].classList.add("here");
+    } else {
+      btns[i].className = "bad";
+      SFX.play("bad");
+      $("ask").textContent = "Falscher Schritt – so ging der Weg:";
+      P.forEach((c, k) => { if (k > at) { btns[c].classList.add("was"); btns[c].textContent = k < P.length - 1 ? arrow(c, P[k + 1], n) : "●"; } });
+      done(2600);
+    }
+    $("score").textContent = points;
+  }
+
+  function done(delay) {
+    phase = "wait";
+    $("score").textContent = points;
+    timers.push(setTimeout(() => { if (!playing) return; if (++idx < ROUNDS) showPath(); else end(); }, delay));
+  }
+
+  // Pfeiltasten: Schritt in diese Richtung (vom aktuellen Feld aus).
+  document.addEventListener("keydown", (ev) => {
+    if (!playing || phase !== "walk") return;
+    const d = DIRS.find((x) => x[3] === ev.key);
+    if (!d) return;
+    ev.preventDefault();
+    const n = cfg.n, c = paths[idx][at], r = Math.floor(c / n) + d[0], cc = (c % n) + d[1];
+    if (r >= 0 && r < n && cc >= 0 && cc < n) step(r * n + cc);
+  });
+
+  function end() {
+    playing = false;
+    const p = UI.player;
+    UI.finish({
+      title: points + " Punkte!",
+      text: full + " von " + ROUNDS + " Wegen ganz nachgelaufen. Deine Ergebniszeile:",
+      fields: [levelText(p.level), points + " Punkte", full + "/" + ROUNDS + " ganze Wege"],
+      delay: 400,
+    });
+  }
+})();

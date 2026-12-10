@@ -1,0 +1,202 @@
+@@title Sortierband
+@@sub Ein Sortierspiel.
+@@genre Reaktion
+@@css
+  /* .rule: aktuelle Sortierregel (blinkt bei einem Wechsel). .lane: das Band, auf dem ein Teil von oben
+     nach unten fällt; die rote Linie unten markiert „zu spät“; .good/.wrong: kurzer grüner/roter Rand.
+     .item: das Teil – Farbe c0/c1 (blau/orange), Form s0/s1 (rund/eckig). .sym: kleine Symbole in den Knöpfen. */
+  .rule { text-align: center; font-weight: 700; padding: 8px; border-radius: 8px; background: var(--accent-soft); margin-bottom: 10px; }
+  .rule.flash { animation: flash .9s; }
+  @keyframes flash { 0%, 60% { background: var(--warn); color: var(--panel); } }
+  .lane { position: relative; height: min(42vh, 320px); border-radius: 10px; background: var(--well); border: 1px solid var(--line); overflow: hidden; }
+  .lane::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: var(--bad); opacity: .5; }
+  .lane.good { box-shadow: inset 0 0 0 4px var(--ok); }
+  .lane.wrong { box-shadow: inset 0 0 0 4px var(--bad); }
+  .item { position: absolute; left: 50%; width: 64px; height: 64px; transform: translate(-50%, 0); }
+  .item.c0 { background: var(--p1); } .item.c1 { background: var(--p2); }
+  .item.s0 { border-radius: 50%; } .item.s1 { border-radius: 6px; }
+  .bins { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .bins button { padding: 18px 8px; font-size: 1.05rem; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  .sym { display: inline-block; width: 1em; height: 1em; vertical-align: -0.12em; margin: 0 .25em; }
+  .sym.c0 { background: var(--p1); border-radius: 3px; } .sym.c1 { background: var(--p2); border-radius: 3px; }
+  .sym.s0 { border-radius: 50%; background: var(--muted); } .sym.s1 { border-radius: 2px; background: var(--muted); }
+  /* Aufwertung: Förderband mit laufenden Streifen, Teile mit Glanz */
+  .lane { background: repeating-linear-gradient(180deg, transparent 0 22px, rgba(0, 0, 0, .05) 22px 24px),
+    linear-gradient(90deg, var(--well), color-mix(in srgb, var(--accent) 8%, var(--cell)) 50%, var(--well));
+    background-size: 100% 24px, 100% 100%; animation: belt 1s linear infinite; }
+  @keyframes belt { to { background-position: 0 24px, 0 0; } }
+  .item { box-shadow: inset 0 4px 6px rgba(255, 255, 255, .35), inset 0 -6px 8px rgba(0, 0, 0, .2), 0 6px 12px rgba(0, 0, 0, .25); }
+  .rule { background: linear-gradient(135deg, var(--accent-soft), color-mix(in srgb, var(--accent-2) 18%, var(--panel))); }
+@@setup
+<!-- Ziffern im Codewort: 1. Platzhalter (kein Zeitlimit), 2. Spielstärke (Zahl und Tempo der Teile).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in sortierband.txt. -->
+{{levels:30 Teile · gemütlich|40 Teile · zügig|50 Teile · hektisch|60 Teile · sehr hektisch|70 Teile · rasend}}
+{{example:Kaf0fe2e|Stärke 2 (40 Teile · zügig) (die 0 vorne ist nur Platzhalter)}}
+@@rules
+        <li>Teile fallen von oben herunter: <b>blaue oder orange</b>, <b>runde oder eckige</b>.</li>
+        <li>Sortiere jedes Teil nach links oder rechts, bevor es unten ankommt – nach der Regel, die oben steht.
+          Die Regel wechselt immer wieder zwischen <b>Farbe</b> und <b>Form</b>.</li>
+        <li>Tastatur: <kbd>←</kbd> <kbd>→</kbd>. Am Handy: die beiden Knöpfe.</li>
+        <li>Richtig: 10 Punkte plus bis zu 10 Punkte für Schnelligkeit. Falsch oder zu spät: 0. Das Tempo steigt.</li>
+@@game
+    <!-- Kopf mit Punkten, Teilnummer und richtig Sortierten; darunter Regel, Band und die zwei Knöpfe
+         (Beschriftung setzt das Script je nach Regel). -->
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta"><span id="meta"></span><br>Teil <b id="count">0</b> · richtig <b id="right">0</b></div>
+      </div>
+      <div class="rule" id="rule"></div>
+      <div class="lane" id="lane" tabindex="0" aria-label="Sortierband"><div class="item" id="item" hidden></div></div>
+      <div class="bins">
+        <button id="leftBtn"></button>
+        <button id="rightBtn"></button>
+      </div>
+    </div>
+@@js
+/* ===== Sortierband: Logik ===== */
+// Spielstärke → Anzahl der Teile und Fallzeit in ms: vom ersten (from) zum letzten Teil (to) immer schneller.
+const LEVELS = { 1: { count: 30, from: 3000, to: 1600 }, 2: { count: 40, from: 2500, to: 1200 }, 3: { count: 50, from: 2000, to: 900 },
+                 4: { count: 60, from: 1700, to: 750 }, 5: { count: 70, from: 1500, to: 650 } };
+// Regel 0: nach Farbe (blau links, orange rechts); Regel 1: nach Form (rund links, eckig rechts).
+const RULES = [
+  { name: "Farbe", left: '<span class="sym c0"></span>blau', right: 'orange<span class="sym c1"></span>' },
+  { name: "Form", left: '<span class="sym s0"></span>rund', right: 'eckig<span class="sym s1"></span>' },
+];
+
+// Teile der Runde: Farbe und Form zufällig; die Regel wechselt alle 4–8 Teile.
+// Gleiches Codewort → gleiche Folge für alle.
+function generate(word, level) {
+  const { count, from, to } = LEVELS[level], rnd = seeded("sortierband", word, level);
+  const items = [];
+  let rule = randInt(rnd, 2), left = 0;
+  for (let i = 0; i < count; i++) {
+    if (left-- <= 0) { if (i) rule = 1 - rule; left = 4 + randInt(rnd, 5); }
+    items.push({ color: randInt(rnd, 2), shape: randInt(rnd, 2), rule, ms: Math.round(from + ((to - from) * i) / (count - 1)) });
+  }
+  return items;
+}
+
+// 0 = links, 1 = rechts
+// Richtige Seite eines Teils nach seiner Regel (Farbe oder Form).
+function sideFor(item) { return item.rule === 0 ? item.color : item.shape; }
+
+/* Beschreibung für common.js. Ergebniszeile: Stärke | n Punkte | x/y richtig.
+   Rangliste: mehr Punkte zuerst, dann mehr richtig Sortierte. */
+const GAME = {
+  id: "sortierband",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 3) return null;
+    const level = parseLevel(f[0]), points = parseCount(f[1], "Punkte"), ok = parseRatio(f[2], "richtig");
+    return level && points !== null && ok ? { level, points, right: ok[0], total: ok[1] } : null;
+  },
+  group: (r) => levelText(r.level),
+  compare: (a, b) => (b.points - a.points) || (b.right - a.right),
+  columns: ["Punkte", "Richtig"],
+  cells: (r) => [String(r.points), r.right + "/" + r.total],
+};
+
+/* ===== Sortierband: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  const item = $("item"), lane = $("lane");
+  // items: Teile der Runde; i: aktuelles Teil; t0: Zeitpunkt, zu dem es losfiel;
+  // active: ein Teil fällt gerade; raf/timer: laufende Animation bzw. geplanter nächster Schritt.
+  let items = [], i = 0, points = 0, right = 0, t0 = 0, active = false, playing = false, raf = 0, timer = 0;
+
+  // Start: Teile erzeugen, erste Regel zeigen, nach kurzer Pause das erste Teil.
+  UI.start((p) => {
+    items = generate(p.word, p.level);
+    i = 0; points = 0; right = 0;
+    $("meta").textContent = levelText(p.level);
+    $("score").textContent = "0"; $("right").textContent = "0";
+    playing = true;
+    lane.focus();
+    showRule(items[0].rule, false);
+    timer = setTimeout(spawn, 1200);
+  });
+
+  // Regel und Knopfbeschriftung anzeigen; flash: Regelwechsel deutlich hervorheben.
+  function showRule(rule, flash) {
+    const r = $("rule");
+    r.textContent = "Sortieren nach " + RULES[rule].name;
+    r.classList.remove("flash");
+    if (flash) { SFX.play("whoosh"); void r.offsetWidth; r.classList.add("flash"); r.textContent = "Neue Regel: nach " + RULES[rule].name; }
+    $("leftBtn").innerHTML = "← " + RULES[rule].left;
+    $("rightBtn").innerHTML = RULES[rule].right + " →";
+  }
+
+  // Nächstes Teil starten. Wechselt die Regel, wird zuerst 1,3 s lang die neue Regel gezeigt
+  // (data-rule-shown merkt sich, dass das schon geschehen ist).
+  function spawn() {
+    if (!playing) return;
+    if (i >= items.length) return end();
+    const it = items[i];
+    if (i > 0 && it.rule !== items[i - 1].rule && !item.dataset.ruleShown) {
+      item.dataset.ruleShown = "1";
+      showRule(it.rule, true);
+      timer = setTimeout(spawn, 1300);
+      return;
+    }
+    delete item.dataset.ruleShown;
+    item.className = "item c" + it.color + " s" + it.shape;
+    item.style.top = "0px";
+    item.hidden = false;
+    $("count").textContent = i + 1 + "/" + items.length;
+    active = true;
+    t0 = performance.now();
+    raf = requestAnimationFrame(fall);
+  }
+
+  // Animation je Bildschirmbild: Teil entsprechend der vergangenen Zeit nach unten setzen;
+  // unten angekommen = zu spät.
+  function fall() {
+    if (!active) return;
+    const f = (performance.now() - t0) / items[i].ms;
+    if (f >= 1) return judge(-1);
+    item.style.top = f * (lane.clientHeight - item.offsetHeight) + "px";
+    raf = requestAnimationFrame(fall);
+  }
+
+  // side: 0 links, 1 rechts, -1 zu spät
+  function judge(side) {
+    if (!active) return;
+    active = false;
+    cancelAnimationFrame(raf);
+    const it = items[i], ok = side === sideFor(it);
+    if (ok) {
+      const rest = Math.max(0, 1 - (performance.now() - t0) / it.ms);
+      points += 10 + Math.round(10 * rest);
+      right++;
+      $("score").textContent = points; $("right").textContent = right;
+    }
+    item.hidden = true;
+    SFX.play(ok ? "good" : "bad", ok ? (side ? 1.2 : 1) : 1);
+    lane.classList.remove("good", "wrong"); void lane.offsetWidth; lane.classList.add(ok ? "good" : "wrong");
+    setTimeout(() => lane.classList.remove("good", "wrong"), 220);
+    i++;
+    timer = setTimeout(spawn, 250);
+  }
+
+  // Eingabe: Knöpfe (pointerdown reagiert schneller als click) und Pfeiltasten links/rechts.
+  $("leftBtn").addEventListener("pointerdown", (ev) => { ev.preventDefault(); judge(0); });
+  $("rightBtn").addEventListener("pointerdown", (ev) => { ev.preventDefault(); judge(1); });
+  document.addEventListener("keydown", (ev) => {
+    if (!playing) return;
+    if (ev.key === "ArrowLeft") { ev.preventDefault(); if (!ev.repeat) judge(0); }
+    if (ev.key === "ArrowRight") { ev.preventDefault(); if (!ev.repeat) judge(1); }
+  });
+
+  // Spielende: Ergebnis zeigen.
+  function end() {
+    playing = false;
+    const p = UI.player;
+    UI.finish({
+      title: points + " Punkte!",
+      text: right + " von " + items.length + " Teilen richtig sortiert. Deine Ergebniszeile:",
+      fields: [levelText(p.level), points + " Punkte", right + "/" + items.length + " richtig"],
+      delay: 500,
+    });
+  }
+})();

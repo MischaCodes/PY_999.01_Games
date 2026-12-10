@@ -1,0 +1,182 @@
+@@title Schätzrunde
+@@sub Ein Schätzspiel.
+@@genre Wissen
+@@css
+  /* Frage, darunter Eingabefeld und „Weiter“; in der Lösungstabelle Zahlen rechtsbündig. */
+  .q { font-size: 1.15rem; font-weight: 600; margin: 4px 0 12px; min-height: 3em; }
+  .answer { display: flex; gap: 8px; }
+  .answer input { flex: 1; font-size: 1.1rem; }
+  .sol td:nth-child(n+2) { text-align: right; }
+  /* Aufwertung: Frage groß, Eingabe deutlich */
+  .q { font-size: 1.25rem; }
+  .answer input { font-size: 1.3rem; font-weight: 700; text-align: center; }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Platzhalter, 3. Satz, ab 4. Anzahl Fragen.
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in schaetzen.txt. -->
+{{limit:3}}
+{{set:Fragen|5|schaetzfragen_eigene.txt}}
+{{example:Kaf5fe0e010|Zeitlimit 5 Minuten, 10 Standard-Fragen (die 0 an 2. Stelle ist nur Platzhalter)}}
+@@rules
+        <li>Du bekommst <b>Schätzfragen</b> (meist 5), zufällig aus dem Fragenkatalog, aber für alle mit gleichem Codewort dieselben; die Antwort ist immer eine Zahl. Nachschlagen gilt nicht!</li>
+        <li>Je näher du liegst, desto mehr Punkte: bis zu 100 je Frage.</li>
+        <li>Tausenderpunkte und Komma sind erlaubt, z. B. <kbd>12.500</kbd> oder <kbd>3,5</kbd>.</li>
+        <li>Wer die meisten Punkte hat, gewinnt; bei Gleichstand die kürzere Zeit. Am Ende siehst du die richtigen Antworten.</li>
+@@game
+    <!-- Kopf mit Uhr und Fragennummer; darunter Frage und Eingabe (Enter oder „Weiter“ schickt ab).
+         inputmode="decimal" zeigt am Handy die Zifferntastatur. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Frage <b id="num">1</b></div>
+      </div>
+      <p class="q" id="question"></p>
+      <form class="answer" id="answerForm" autocomplete="off">
+        <input id="answer" type="text" inputmode="decimal" aria-label="Deine Schätzung">
+        <button class="primary" type="submit">Weiter</button>
+      </form>
+      <p class="err" id="answerErr"></p>
+    </div>
+@@js
+{{include:wordsource.js}}
+
+/* ===== Schätzrunde: Logik ===== */
+// Fragen je Runde ohne Anzahl im Codewort.
+const DEFAULT_COUNT = 5;
+// Fragenkataloge aus src/data/ (beim Bauen eingebettet): Zeilen „Frage | Antwort | Spielraum“.
+const STD_TEXT = {{text:schaetzfragen.txt}};
+const OWN_TEXT = {{text:schaetzfragen_eigene.txt}};
+
+// Zahl in deutscher Schreibweise; null, wenn keine Zahl.
+// Erlaubt: „1.234,5“, „1234,5“, „1.234“ (Tausenderpunkte), „1 234“, „1'234“ und Minuszeichen.
+// Ein Punkt ohne Komma gilt nur dann als Tausenderpunkt, wenn danach genau Dreiergruppen folgen.
+function parseNum(s) {
+  s = s.trim().replace(/[\s'’]/g, "");
+  if (!/^-?[\d.,]+$/.test(s)) return null;
+  if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+  else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
+  const v = Number(s);
+  return Number.isFinite(v) ? v : null;
+}
+
+// Zahl deutsch formatiert (höchstens 3 Nachkommastellen) für die Lösungstabelle.
+function fmtNum(v) { return v.toLocaleString("de-DE", { maximumFractionDigits: 3 }); }
+
+// Punkte je Frage: 100 bei exakter Antwort, linear weniger mit dem Abstand; 0 ab einem Abstand
+// von „Spielraum“ (3. Spalte der Fragendatei, ohne Angabe = Betrag der Antwort). Keine Antwort = 0.
+function qPoints(guess, answer, range) {
+  if (guess === null) return 0;
+  return Math.max(0, Math.round(100 * (1 - Math.abs(guess - answer) / range)));
+}
+
+// Fragendatei → [[Frage, Antwort, Spielraum], …]; bei einer fehlerhaften Zeile ein Fehlertext
+// (build.py prüft die Dateien schon beim Bauen, siehe check_questions).
+function parseQuestions(text) {
+  const out = [];
+  for (const line of text.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"))) {
+    const parts = line.split("|").map((x) => x.trim());
+    const ans = parseNum(parts[1] || ""), range = parts[2] ? parseNum(parts[2]) : Math.abs(ans) || 1;
+    if (parts.length > 3 || !parts[0] || ans === null || !(range > 0)) return "Ungültige Zeile: „" + line + "“";
+    out.push([parts[0].slice(0, 200), ans, range]);
+  }
+  return out;
+}
+
+const STD_SET = parseQuestions(STD_TEXT), OWN_SET = parseQuestions(OWN_TEXT);
+
+// Satz und Anzahl aus dem Codewort (siehe wordSource); liefert { tag, list, count } oder einen Fehlertext.
+function questionSource(word) {
+  const s = wordSource(word, STD_SET.length, OWN_SET.length, DEFAULT_COUNT, "Fragen", "schaetzfragen_eigene.txt");
+  if (typeof s === "string") return s;
+  return { tag: s.own ? contentTag(OWN_SET) : "Standard", list: s.own ? OWN_SET : STD_SET, count: s.count };
+}
+
+// Fragen der Runde: Satz mit dem Codewort mischen, die ersten count nehmen.
+function generate(word, src) {
+  const rnd = seeded("schaetzen", word, src.tag);
+  return shuffle(src.list.slice(), rnd).slice(0, src.count);
+}
+
+/* Beschreibung für common.js. Ergebniszeile: <n> Fragen <Satz> | Limit | n Punkte | Zeit.
+   Rangliste: mehr Punkte zuerst, dann kürzere Zeit. */
+const GAME = {
+  id: "schaetzen",
+  parse(f) {
+    if (f.length !== 4) return null;
+    const set = /^(\d+) Fragen (Standard|Datei [0-9A-Z]{4})$/.exec(f[0]), limit = parseLimit(f[1]);
+    const points = parseCount(f[2], "Punkte"), tenths = parseTenths(f[3]);
+    return set && limit !== null && points !== null && tenths !== null
+      ? { count: Number(set[1]), set: set[2], limit, points, tenths } : null;
+  },
+  group: (r) => r.count + " Fragen " + r.set + " · " + limitText(r.limit),
+  compare: (a, b) => (b.points - a.points) || (a.tenths - b.tenths),
+  columns: ["Punkte", "Zeit"],
+  cells: (r) => [String(r.points), fmtTenths(r.tenths)],
+};
+
+/* ===== Schätzrunde: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // qs: Fragen der Runde; guesses: bisherige Schätzungen (Länge = Nummer der aktuellen Frage).
+  let qs = [], guesses = [], tag = "", clk = null, playing = false;
+
+  // Start: Satz aus dem Codewort, Fragen ziehen, erste Frage zeigen, Uhr starten.
+  UI.start((p) => {
+    const src = questionSource(p.word);
+    if (typeof src === "string") return src;
+    tag = src.count + " Fragen " + src.tag;
+    qs = generate(p.word, src);
+    guesses = [];
+    $("meta").textContent = tag + " · " + limitText(p.limit);
+    showQ();
+    playing = true;
+    clk = UI.clock($("clock"), p.limit, () => end());
+  });
+
+  // Nächste Frage anzeigen und das Eingabefeld leeren.
+  function showQ() {
+    $("num").textContent = guesses.length + 1 + "/" + qs.length;
+    $("question").textContent = qs[guesses.length][0];
+    $("answer").value = "";
+    $("answerErr").textContent = "";
+    $("answer").focus();
+  }
+
+  // Schätzung abschicken: muss eine Zahl sein; nach der letzten Frage ist Schluss.
+  $("answerForm").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    if (!playing) return;
+    const v = parseNum($("answer").value);
+    if (v === null) return ($("answerErr").textContent = "Bitte eine Zahl eingeben.");
+    guesses.push(v);
+    SFX.play("pop", 0.9 + 0.1 * guesses.length);
+    if (guesses.length < qs.length) showQ(); else end();
+  });
+
+  // Spielende: erst hier werden die Punkte berechnet (die Antworten sind vorher nicht zu sehen).
+  function end() {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player;
+    let points = 0;
+    const tbl = el("table", "sol"), head = el("tr");
+    for (const h of ["Frage", "Deine Schätzung", "Richtig", "Punkte"]) head.appendChild(el("th", "", h));
+    tbl.appendChild(el("thead")).appendChild(head);
+    const body = tbl.appendChild(el("tbody"));
+    qs.forEach(([q, a, range], i) => {
+      const g = i < guesses.length ? guesses[i] : null, pts = qPoints(g, a, range);
+      points += pts;
+      const tr = el("tr");
+      for (const v of [q, g === null ? "–" : fmtNum(g), fmtNum(a), String(pts)]) tr.appendChild(el("td", "", v));
+      body.appendChild(tr);
+    });
+    UI.finish({
+      title: points + " von " + qs.length * 100 + " Punkten",
+      ok: guesses.length === qs.length,
+      text: (guesses.length < qs.length ? "Zeit abgelaufen. " : "") + "Deine Ergebniszeile:",
+      fields: [tag, limitText(p.limit), points + " Punkte", fmtTenths(t)],
+      extra: tbl,
+      delay: 200,
+    });
+  }
+
+})();

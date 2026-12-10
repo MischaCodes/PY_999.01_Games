@@ -1,0 +1,377 @@
+@@title Lichtschlange
+@@sub Ein Schlangen-Jagdspiel.
+@@known Snake
+@@genre Geschicklichkeit
+@@css
+  /* Punkte blinken kurz in Warnfarbe, wenn es Punkte gibt (Klasse .up, siehe bump()). */
+  .score.up { color: var(--warn); }
+  .play { outline: none; }
+  /* Spielfeld als quadratischer Canvas (400 × 400 Einheiten, 20 × 20 Felder). */
+  canvas#cv { display: block; width: min(100%, 440px, 60vh); aspect-ratio: 1; margin: 0 auto;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--well); touch-action: none; }
+  canvas#cv.hit { box-shadow: 0 0 0 4px var(--bad); }
+  /* Zeile unter dem Spielfeld: Leben, Länge, Stufe, Restzeit */
+  .stats { display: flex; justify-content: center; gap: 18px; margin-top: 10px; }
+  .stats .lbl { color: var(--muted); font-size: .8rem; margin: 0; text-align: center; }
+  .stats .val { font: 700 1.2rem/1.2 ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; text-align: center; }
+  .stats .val.low { color: var(--warn); }
+  /* Steuerkreuz fürs Handy: ↑ oben in der Mitte, darunter ← ↓ → */
+  .pad { display: grid; grid-template-columns: repeat(3, 64px); grid-template-areas: ". up ." "left down right";
+    gap: 8px; justify-content: center; margin-top: 12px; }
+  .pad button { padding: 12px 0; font-size: 1.2rem; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  .pad [data-dir="0"] { grid-area: up; } .pad [data-dir="1"] { grid-area: right; }
+  .pad [data-dir="2"] { grid-area: down; } .pad [data-dir="3"] { grid-area: left; }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (Tempo, Zahl und Spürsinn der Schatten).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in lichtschlange.txt. -->
+{{levels:gemächlich · 1 Schatten|ruhig · 1 Schatten|flott · 2 Schatten|schnell · 2 Schatten|sehr schnell · 3 Schatten}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (ruhig · 1 Schatten)}}
+@@rules
+        <li>Du lenkst die <b>Lichtschlange</b>. Sie gleitet ständig weiter; du bestimmst nur die Richtung.</li>
+        <li>Jeder <b>Funke</b>, den sie frisst, macht sie ein Glied länger und bringt 10 Punkte plus die aktuelle Länge.
+          Alle 10 Funken steigt die <b>Stufe</b>: Die Schlange wird schneller, ein weiterer Schatten erscheint.</li>
+        <li><b>Schatten</b> jagen die Schlange. Trifft einer den Kopf, kostet das ein Leben; trifft er den Körper,
+          beißt er das Schwanzende ab dieser Stelle ab. Mauer oder eigener Körper kosten ebenfalls ein Leben. Du hast drei.</li>
+        <li>Nach jedem fünften Funken erscheint eine <b>Laterne</b> (50 Punkte): Für ein paar Sekunden fliehen die Schatten und
+          die Schlange kann sie fressen (200 Punkte).</li>
+        <li>Tastatur: <kbd>←</kbd> <kbd>↑</kbd> <kbd>→</kbd> <kbd>↓</kbd> oder <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>.
+          Am Handy: über das Spielfeld wischen oder die Knöpfe darunter.</li>
+        <li>Das Spiel endet, wenn alle Leben weg sind oder das Zeitlimit abgelaufen ist. Wer die meisten Punkte hat, gewinnt.</li>
+@@game
+    <!-- Kopf: Punkte links, Einstellungen rechts; darunter Spielfeld, Zähler und Knöpfe. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta" id="meta"></div>
+      </div>
+      <!-- tabindex: das Spielfeld kann den Fokus bekommen und empfängt so die Tasten -->
+      <div class="play" id="play" tabindex="0" aria-label="Spielfeld"><canvas id="cv"></canvas></div>
+      <div class="stats">
+        <div><p class="lbl">Leben</p><div class="val" id="lives">3</div></div>
+        <div><p class="lbl">Länge</p><div class="val" id="len">3</div></div>
+        <div><p class="lbl">Stufe</p><div class="val" id="wave">1</div></div>
+        <div id="timeBox"><p class="lbl">Restzeit</p><div class="val" id="time">0:00</div></div>
+      </div>
+      <!-- data-dir: Richtungsnummer wie in DIRS (0 oben, 1 rechts, 2 unten, 3 links) -->
+      <div class="pad">
+        <button data-dir="0" aria-label="Nach oben">↑</button>
+        <button data-dir="3" aria-label="Nach links">←</button>
+        <button data-dir="2" aria-label="Nach unten">↓</button>
+        <button data-dir="1" aria-label="Nach rechts">→</button>
+      </div>
+    </div>
+@@js
+{{include:canvas.js}}
+
+/* ===== Lichtschlange: Logik ===== */
+/* Spielfeld N × N Felder (Rand ist Mauer), gezeichnet auf VW × VW Einheiten. Felder als Nummer r * N + c. */
+const VW = 400, N = 20, START = [N / 2 * N + 5, N / 2 * N + 4, N / 2 * N + 3];
+const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+const SPARK_POINTS = 10, LANTERN_POINTS = 50, EAT_POINTS = 200, PER_STAGE = 10, LANTERN_EVERY = 5, FRIGHT = 6;
+// Spielstärke → Felder je Sekunde, Schatten zu Beginn, Tempo der Schatten, wie oft sie gezielt jagen.
+const LEVELS = { 1: { speed: 6, ghosts: 1, gs: 3, chase: 0.35 }, 2: { speed: 7, ghosts: 1, gs: 3.5, chase: 0.45 },
+                 3: { speed: 8, ghosts: 2, gs: 4, chase: 0.5 }, 4: { speed: 9, ghosts: 2, gs: 4.6, chase: 0.6 },
+                 5: { speed: 10, ghosts: 3, gs: 5.2, chase: 0.65 } };
+
+/* Mauern aus dem Codewort: Rand plus Mauerstücke, im Viertel links oben gewählt und in alle vier
+   Viertel gespiegelt. Mittelzeile und Mittelspalte bleiben frei (dort startet die Schlange). */
+function makeWalls(word, level) {
+  const rnd = seeded("lichtschlange", word, level, "mauern"), w = new Set();
+  for (let k = 0; k < N; k++) { w.add(k); w.add((N - 1) * N + k); w.add(k * N); w.add(k * N + N - 1); }
+  const pieces = 3 + randInt(rnd, 2);
+  for (let p = 0; p < pieces; p++) {
+    const c0 = 2 + randInt(rnd, 6), r0 = 2 + randInt(rnd, 6), len = 2 + randInt(rnd, 3), horiz = rnd() < 0.5;
+    for (let k = 0; k < len; k++) {
+      const c = horiz ? c0 + k : c0, r = horiz ? r0 : r0 + k;
+      if (c >= N / 2 - 1 || r >= N / 2 - 1) continue;
+      for (const [cc, rr] of [[c, r], [N - 1 - c, r], [c, N - 1 - r], [N - 1 - c, N - 1 - r]]) w.add(rr * N + cc);
+    }
+  }
+  return w;
+}
+
+const GAME = scoreGame("lichtschlange", "Stufe");
+
+/* ===== Lichtschlange: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  /* Zustand der laufenden Partie:
+     walls: Mauerfelder; snake: Felder vom Kopf zum Schwanz; dir/turns: Richtung und vorgemerkte Abbiegungen;
+     acc: Schrittzähler der Schlange; grow: noch anzuhängende Glieder; spark/lantern: Feld des Funkens bzw. der Laterne (-1 = keine);
+     ghosts: Schatten { i, d, acc, home }; fright: Restzeit der Flucht; eaten: Funken insgesamt; chain: gefressene Schatten
+     dieser Flucht; mode: „ready“, „play“, „dead“ (Leben verloren); freeze: Restdauer der Pause. */
+  let word = "", cfg = null, strength = 1, limit = 0, stage = 1, rnd = null, grnd = null, walls = new Set();
+  let snake = [], dir = 1, turns = [], acc = 0, grow = 0, spark = -1, lantern = -1, ghosts = [], fright = 0, eaten = 0, pops = [];
+  let points = 0, lives = 3, mode = "ready", freeze = 0, playing = false, timeUp = false, t = 0, scale = 1, timeLeft = null, colors = {};
+
+  const cv = $("cv"), ctx = cv.getContext("2d"), sparkle = sparks();   // Funken (nur Bild)
+  const loop = gameLoop(step);
+  const cs = VW / N, xy = (i) => [(i % N + 0.5) * cs, (Math.floor(i / N) + 0.5) * cs];
+  const stepTo = (i, d) => i + DIRS[d][0] + DIRS[d][1] * N;
+
+  function readColors() {
+    colors = cssColors({ ink: "--ink", panel: "--panel", muted: "--muted", accent: "--accent", lamp: "--lamp", line: "--line",
+                         bad: "--bad", ok: "--ok", warn: "--warn", p1: "--p1", p2: "--p2", p5: "--p5", p6: "--p6" });
+  }
+
+  // Start: Einstellungen übernehmen, Mauern bauen, Schlange und Schatten aufstellen, Schleife starten.
+  UI.start((p) => {
+    word = p.word; strength = p.level; limit = p.limit; cfg = LEVELS[strength];
+    stage = 1; points = 0; lives = 3; eaten = 0; timeUp = false; t = 0;
+    walls = makeWalls(word, strength);
+    rnd = seeded("lichtschlange", word, strength, "funken");
+    grnd = seeded("lichtschlange", word, strength, "schatten");
+    $("meta").textContent = levelText(strength) + " · " + limitText(limit);
+    $("timeBox").hidden = !limit;
+    timeLeft = limitWatch(limit, $("time"));
+    readColors(); scale = fitCanvas(cv, VW);
+    spark = -1; lantern = -1;
+    resetSnake();
+    placeSpark();
+    playing = true;
+    loop.start();
+    $("play").focus();
+  });
+
+  window.addEventListener("resize", () => { if (playing) { scale = fitCanvas(cv, VW); draw(); } });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); if (playing) draw(); });
+
+  // Schlange (Länge 3) in die Mitte, Schatten in die Ecken; kurze Pause.
+  function resetSnake() {
+    snake = START.slice(); dir = 1; turns = []; acc = 0; grow = 0; fright = 0; pops = [];
+    const corners = [N + 1, 2 * N - 2, (N - 2) * N + 1, (N - 1) * N - 2];
+    ghosts = Array.from({ length: Math.min(4, cfg.ghosts + stage - 1) }, (_, k) => ({ i: corners[k % 4], d: -1, acc: 0, home: corners[k % 4] }));
+    mode = "ready"; freeze = 1.3;
+  }
+
+  const blocked = (i) => walls.has(i);
+  const freeCell = (i) => !blocked(i) && !snake.includes(i) && i !== spark && i !== lantern && !ghosts.some((g) => g.i === i);
+  // Nächster Funke an zufälliger freier Stelle (Zufallsfolge aus dem Codewort).
+  function placeSpark() { let i; spark = -1; do i = randInt(rnd, N * N); while (!freeCell(i)); spark = i; }
+  function placeLantern() { let i; do i = randInt(rnd, N * N); while (!freeCell(i)); lantern = i; }
+
+  function addPoints(n) { points += n; bump($("score")); }
+
+  // Ein Bild weiterrechnen und zeichnen; endet die Zeit, ist Schluss.
+  function step(dt) {
+    t += dt;
+    if (timeLeft()) { timeUp = true; return end(); }
+    update(dt);
+    if (playing) draw();
+  }
+
+  function update(dt) {
+    sparkle.update(dt);
+    for (const pp of pops) pp.t -= dt;
+    pops = pops.filter((pp) => pp.t > 0);
+    if (mode !== "play") {
+      if ((freeze -= dt) > 0) return;
+      if (mode === "ready") mode = "play";
+      else if (mode === "dead") { if (!lives) return end(); resetSnake(); }
+      return;
+    }
+    fright = Math.max(0, fright - dt);
+    acc += dt * cfg.speed * (1 + 0.06 * (stage - 1));
+    while (acc >= 1 && mode === "play") { acc--; moveSnake(); }
+    for (const g of ghosts) {
+      g.acc += dt * cfg.gs * (fright > 0 ? 0.6 : 1) * (1 + 0.05 * (stage - 1));
+      while (g.acc >= 1 && mode === "play") { g.acc--; moveGhost(g); }
+    }
+  }
+
+  // Ein Feld weiter: vorgemerkte Abbiegung übernehmen (nie direkt zurück), dann prüfen, was am neuen Feld ist.
+  function moveSnake() {
+    while (turns.length) { const d = turns.shift(); if (d !== dir && d !== (dir + 2) % 4) { dir = d; break; } }
+    const head = stepTo(snake[0], dir), tailMoves = grow === 0;
+    if (blocked(head) || snake.slice(0, tailMoves ? -1 : undefined).includes(head)) return die();
+    const g = ghosts.find((x) => x.i === head);
+    if (g && !eatGhost(g)) return die();
+    snake.unshift(head);
+    if (grow > 0) grow--; else snake.pop();
+    if (head === spark) {
+      eaten++; grow++;
+      const gain = SPARK_POINTS + snake.length;
+      addPoints(gain);
+      const [x, y] = xy(head);
+      sparkle.burst(x, y, colors.lamp, 14, 90);
+      pops.push({ i: head, text: "+" + gain, t: 0.8 });
+      SFX.play("pop", 0.9 + 0.02 * Math.min(snake.length, 40));
+      if (eaten % LANTERN_EVERY === 0 && lantern < 0) placeLantern();
+      if (eaten % PER_STAGE === 0) nextStage();
+      placeSpark();
+    }
+    if (head === lantern) {
+      lantern = -1; fright = FRIGHT; chainReset();
+      addPoints(LANTERN_POINTS);
+      SFX.play("level");
+    }
+  }
+
+  let chain = 0;
+  function chainReset() { chain = 0; for (const g of ghosts) g.d = g.d >= 0 ? (g.d + 2) % 4 : -1; }
+
+  // Neue Stufe: schneller (siehe update) und ein Schatten mehr (höchstens 4).
+  function nextStage() {
+    stage++;
+    if (ghosts.length < 4) { const h = [N + 1, 2 * N - 2, (N - 2) * N + 1, (N - 1) * N - 2][ghosts.length]; ghosts.push({ i: h, d: -1, acc: 0, home: h }); }
+    SFX.play("whoosh", 0.8);
+    pops.push({ i: snake[0], text: "Stufe " + stage, t: 1.2 });
+  }
+
+  // Schatten am Kopf: auf der Flucht wird er gefressen (zurück in seine Ecke), sonst nicht.
+  function eatGhost(g) {
+    if (fright <= 0) return false;
+    const gain = EAT_POINTS * (1 << Math.min(chain++, 3));
+    addPoints(gain);
+    const [x, y] = xy(g.i);
+    sparkle.burst(x, y, colors.p5, 20, 120);
+    pops.push({ i: g.i, text: "+" + gain, t: 1 });
+    SFX.play("coin", 1 + 0.15 * chain);
+    g.i = g.home; g.d = -1; g.acc = -2;                     // kurz in der Ecke warten
+    return true;
+  }
+
+  // Schatten: an jeder Kreuzung mit Wahrscheinlichkeit chase die Richtung zum Kopf (auf der Flucht weg davon), sonst zufällig.
+  function moveGhost(g) {
+    let opts = [0, 1, 2, 3].filter((d) => !blocked(stepTo(g.i, d)) && d !== (g.d + 2) % 4);
+    if (!opts.length) opts = [0, 1, 2, 3].filter((d) => !blocked(stepTo(g.i, d)));
+    if (!opts.length) return;
+    const [hx, hy] = [snake[0] % N, Math.floor(snake[0] / N)], sign = fright > 0 ? -1 : 1;
+    const dist = (d) => { const j = stepTo(g.i, d); return sign * Math.hypot(j % N - hx, Math.floor(j / N) - hy); };
+    g.d = grnd() < (fright > 0 ? 0.75 : cfg.chase) ? opts.reduce((a, b) => (dist(b) < dist(a) ? b : a)) : opts[randInt(grnd, opts.length)];
+    g.i = stepTo(g.i, g.d);
+    const k = snake.indexOf(g.i);
+    if (k === 0) { if (!eatGhost(g)) die(); }
+    else if (k > 0 && fright <= 0) bite(k);
+  }
+
+  // Schatten beißt in den Körper: alles ab Glied k fällt ab (mindestens der Kopf und zwei Glieder bleiben).
+  function bite(k) {
+    const cut = Math.max(3, k);
+    if (cut >= snake.length) return;
+    for (const i of snake.slice(cut)) { const [x, y] = xy(i); sparkle.burst(x, y, colors.accent, 3, 40, 0.4); }
+    snake = snake.slice(0, cut); grow = 0;
+    SFX.play("bad");
+  }
+
+  // Leben verloren: Funkenregen, kurze Pause, dann neu aufstellen (Punkte und Stufe bleiben).
+  function die() {
+    lives--;
+    for (const i of snake) { const [x, y] = xy(i); sparkle.burst(x, y, colors.warn, 3, 70, 0.7); }
+    SFX.play("boom");
+    cv.classList.add("hit"); setTimeout(() => cv.classList.remove("hit"), 300);
+    mode = "dead"; freeze = 1.4;
+  }
+
+  // Zeichnen: dunkles Feld mit Raster, leuchtende Mauern, Funke, Laterne, Schatten, Schlange, Texte, Zähler.
+  function draw() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    const bg = ctx.createRadialGradient(VW / 2, VW / 2, 20, VW / 2, VW / 2, VW * 0.75);
+    bg.addColorStop(0, "#1a1c3a"); bg.addColorStop(1, "#0a0b1c");
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, VW, VW);
+    ctx.strokeStyle = "rgba(140,150,255,.07)"; ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let k = 1; k < N; k++) { ctx.moveTo(k * cs, 0); ctx.lineTo(k * cs, VW); ctx.moveTo(0, k * cs); ctx.lineTo(VW, k * cs); }
+    ctx.stroke();
+    glow(ctx, colors.accent, 8);
+    for (const i of walls) { const [x, y] = xy(i); gradRect(ctx, x - cs / 2 + 1, y - cs / 2 + 1, cs - 2, cs - 2, "#4a4f8a", 4); }
+    glow(ctx);
+    if (spark >= 0) {   // Funke: pulsierender Stern
+      const [x, y] = xy(spark), k = 1 + 0.15 * Math.sin(t * 8);
+      halo(ctx, x, y, cs * 1.1 * k, colors.lamp, 0.7);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(t * 2);
+      ctx.fillStyle = "#fff6c0"; ctx.beginPath();
+      for (let n = 0; n < 8; n++) { const a = (n * Math.PI) / 4, r = n % 2 ? cs * 0.14 : cs * 0.36 * k; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+      ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+    if (lantern >= 0) {
+      const [x, y] = xy(lantern);
+      halo(ctx, x, y, cs * 1.4, colors.warn, 0.7);
+      gradRect(ctx, x - cs * 0.22, y - cs * 0.3, cs * 0.44, cs * 0.6, colors.lamp, 3);
+      orb(ctx, x, y, cs * 0.12, colors.warn);
+    }
+    for (const g of ghosts) drawGhost(g);
+    sparkle.draw(ctx);
+    if (mode !== "dead" || Math.floor(t * 8) % 2) drawSnake();
+    ctx.font = "800 13px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    for (const pp of pops) { const [x, y] = xy(pp.i); ctx.globalAlpha = Math.min(1, pp.t * 2); ctx.fillStyle = colors.lamp;
+      ctx.fillText(pp.text, x, y - (1 - pp.t) * 26); }
+    ctx.globalAlpha = 1;
+    const msg = { ready: stage > 1 ? "Weiter geht's" : "Los geht's", dead: lives ? "Autsch!" : "Spiel vorbei" }[mode];
+    if (msg) drawBanner(ctx, msg, VW / 2, VW * 0.3, 18, colors);
+    $("score").textContent = points;
+    $("lives").textContent = lives;
+    $("lives").classList.toggle("low", lives === 1);
+    $("len").textContent = snake.length;
+    $("wave").textContent = stage;
+  }
+
+  // Schlange: Glieder als leuchtende Kugeln mit Farbverlauf vom Kopf zum Schwanz, dazwischen Verbindungen; Kopf mit Augen.
+  function drawSnake() {
+    const n = snake.length;
+    const pos = snake.map(xy), mix = (k) => (k < 0.5 ? colors.accent : colors.p5);
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    glow(ctx, colors.accent, 12);
+    ctx.strokeStyle = shade(colors.accent, -0.1, 0.9); ctx.lineWidth = cs * 0.62;
+    ctx.beginPath(); pos.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke();
+    glow(ctx);
+    for (let k = n - 1; k >= 0; k--) {
+      const [x, y] = pos[k], f = k / Math.max(1, n - 1);
+      orb(ctx, x, y, cs * (k ? 0.36 - 0.1 * f : 0.46), k ? mix(f) : shade(colors.accent, 0.2));
+    }
+    const [hx, hy] = pos[0], [dx, dy] = DIRS[dir];
+    for (const s of [-1, 1]) {
+      const ex = hx + dx * cs * 0.12 + dy * s * cs * 0.18, ey = hy + dy * cs * 0.12 - dx * s * cs * 0.18;
+      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(ex, ey, cs * 0.12, 0, 2 * Math.PI); ctx.fill();
+      ctx.fillStyle = "#111"; ctx.beginPath(); ctx.arc(ex + dx * cs * 0.05, ey + dy * cs * 0.05, cs * 0.06, 0, 2 * Math.PI); ctx.fill();
+    }
+  }
+
+  // Schatten: dunkle Tropfenform mit roten Augen; auf der Flucht blau und blinkend.
+  function drawGhost(g) {
+    if (g.acc < 0 && Math.floor(t * 6) % 2) return;           // wartet nach dem Gefressenwerden blinkend in der Ecke
+    const [x, y] = xy(g.i), scared = fright > 0, col = scared ? (fright < 1.5 && Math.floor(t * 6) % 2 ? "#e8f0ff" : colors.p1) : colors.p6;
+    halo(ctx, x, y, cs * 0.9, col, 0.45);
+    const body = ctx.createLinearGradient(x, y - cs * 0.4, x, y + cs * 0.4);
+    body.addColorStop(0, shade(col, 0.2)); body.addColorStop(1, "#140a20");
+    ctx.fillStyle = body;
+    ctx.beginPath(); ctx.arc(x, y - cs * 0.05, cs * 0.38, Math.PI, 0);
+    for (let k = 0; k <= 4; k++) ctx.lineTo(x + cs * 0.38 - (k * cs * 0.76) / 4, y + cs * 0.38 - (k % 2 ? cs * 0.12 : 0) + Math.sin(t * 10 + k) * 1.5);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = scared ? "#fff" : "#ffdd55";
+    for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(x + s * cs * 0.13, y - cs * 0.08, cs * 0.07, 0, 2 * Math.PI); ctx.fill(); }
+  }
+
+  /* Steuerung: Tasten, Knöpfe und Wischen merken Abbiegungen vor (bis zu zwei, für schnelle Haken). */
+  const KEYS = { ArrowUp: 0, ArrowRight: 1, ArrowDown: 2, ArrowLeft: 3, w: 0, d: 1, s: 2, a: 3, W: 0, D: 1, S: 2, A: 3 };
+  function turn(d) { if (playing && turns.length < 2 && turns[turns.length - 1] !== d) { turns.push(d); SFX.play("tick", 0.7); } }
+  $("play").addEventListener("keydown", (ev) => { if (!(ev.key in KEYS)) return; ev.preventDefault(); turn(KEYS[ev.key]); });
+  for (const b of document.querySelectorAll(".pad button")) b.addEventListener("pointerdown", (ev) => { ev.preventDefault(); turn(Number(b.dataset.dir)); });
+  let swipe = null;
+  cv.addEventListener("pointerdown", (ev) => { swipe = [ev.clientX, ev.clientY]; cv.setPointerCapture(ev.pointerId); ev.preventDefault(); $("play").focus(); });
+  cv.addEventListener("pointermove", (ev) => {
+    if (!swipe) return;
+    const dx = ev.clientX - swipe[0], dy = ev.clientY - swipe[1];
+    if (Math.hypot(dx, dy) < 18) return;
+    turn(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0));
+    swipe = [ev.clientX, ev.clientY];
+  });
+  for (const tp of ["pointerup", "pointercancel"]) cv.addEventListener(tp, () => (swipe = null));
+
+  // Spielende: Schleife anhalten, Ergebnis zeigen.
+  function end() {
+    if (!playing) return;
+    playing = false;
+    loop.stop();
+    draw();
+    UI.finish({
+      title: (timeUp ? "Zeit abgelaufen – " : "Spiel vorbei – ") + points + " Punkte",
+      text: eaten + (eaten === 1 ? " Funke" : " Funken") + " gefressen, bis Stufe " + stage + ". Deine Ergebniszeile:",
+      fields: [levelText(strength), limitText(limit), points + " Punkte", "Stufe " + stage],
+      delay: 1000,
+    });
+  }
+})();

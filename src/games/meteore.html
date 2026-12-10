@@ -1,0 +1,390 @@
+@@title Meteorschauer
+@@sub Ein Weltraum-Verteidigungsspiel.
+@@known Missile Command
+@@genre Weltraum
+@@css
+  /* Punkte blinken kurz in Warnfarbe, wenn es Punkte gibt (Klasse .up, siehe bump()). */
+  .score.up { color: var(--warn); }
+  .play { outline: none; }
+  /* Spielfeld als Canvas, 400 × 500 Einheiten (Seitenverhältnis 4:5); Fadenkreuz als Mauszeiger. */
+  canvas#cv { display: block; width: min(100%, 440px, calc(60vh * 4 / 5)); aspect-ratio: 4 / 5; margin: 0 auto;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--well); touch-action: none; cursor: crosshair; }
+  /* Zeile unter dem Spielfeld: Kuppeln, Abwehr (Munition), Welle, Restzeit */
+  .stats { display: flex; justify-content: center; gap: 18px; margin-top: 10px; }
+  .stats .lbl { color: var(--muted); font-size: .8rem; margin: 0; text-align: center; }
+  .stats .val { font: 700 1.2rem/1.2 ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; text-align: center; }
+  .stats .val.low { color: var(--warn); }
+  /* Knöpfe für die Steuerung ohne Maus: Fadenkreuz bewegen und auslösen */
+  .pad { display: flex; gap: 8px; justify-content: center; margin-top: 12px; flex-wrap: wrap; }
+  .pad button { min-width: 56px; padding: 12px 10px; font-size: 1.1rem; touch-action: none; user-select: none; -webkit-user-select: none; }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (Tempo der Meteore, Teilung, Munition).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in meteore.txt. -->
+{{levels:langsam · 18 Abwehrwolken|ruhig · 17 Abwehrwolken|flott · 16 Abwehrwolken|schnell · 15 Abwehrwolken|sehr schnell · 14 Abwehrwolken}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (ruhig · 17 Abwehrwolken)}}
+@@rules
+        <li>Meteore stürzen auf die sechs <b>Kuppeln</b> deiner Mondstation. Tippe oder klicke an eine Stelle am Himmel:
+          Der Abwehrturm in der Mitte schickt eine Ladung dorthin, die zu einer <b>Abwehrwolke</b> aufgeht.</li>
+        <li>Jeder Meteor in der Wolke zerfällt (25 Punkte) und reißt mit einer kleinen Wolke weitere mit – ziele dorthin, wo die Meteore <b>gleich</b> sein werden.</li>
+        <li>Je Welle gibt es nur eine begrenzte Zahl Abwehrwolken. Manche Meteore teilen sich unterwegs.</li>
+        <li>Nach jeder Welle: 100 Punkte je stehender Kuppel und 10 je übriger Abwehrwolke. Alle drei Wellen wird eine zerstörte Kuppel wieder aufgebaut.</li>
+        <li>Tastatur: Pfeiltasten bewegen das Fadenkreuz, <kbd>Leertaste</kbd> löst aus. Maus oder Finger: einfach antippen.</li>
+        <li>Das Spiel endet, wenn alle Kuppeln zerstört sind oder das Zeitlimit abgelaufen ist. Wer die meisten Punkte hat, gewinnt.</li>
+@@game
+    <!-- Kopf: Punkte links, Einstellungen rechts; darunter Spielfeld, Zähler und Knöpfe. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta" id="meta"></div>
+      </div>
+      <!-- tabindex: das Spielfeld kann den Fokus bekommen und empfängt so die Tasten -->
+      <div class="play" id="play" tabindex="0" aria-label="Spielfeld"><canvas id="cv"></canvas></div>
+      <div class="stats">
+        <div><p class="lbl">Kuppeln</p><div class="val" id="domes">6</div></div>
+        <div><p class="lbl">Abwehr</p><div class="val" id="ammo">0</div></div>
+        <div><p class="lbl">Welle</p><div class="val" id="wave">1</div></div>
+        <div id="timeBox"><p class="lbl">Restzeit</p><div class="val" id="time">0:00</div></div>
+      </div>
+      <!-- data-hold: Fadenkreuz bewegen, solange gedrückt; der mittlere Knopf löst aus -->
+      <div class="pad">
+        <button data-hold="left" aria-label="Fadenkreuz nach links">←</button>
+        <button data-hold="up" aria-label="Fadenkreuz nach oben">↑</button>
+        <button id="fireBtn" aria-label="Auslösen">Los</button>
+        <button data-hold="down" aria-label="Fadenkreuz nach unten">↓</button>
+        <button data-hold="right" aria-label="Fadenkreuz nach rechts">→</button>
+      </div>
+    </div>
+@@js
+{{include:canvas.js}}
+
+/* ===== Meteorschauer: Logik ===== */
+/* Spielfeld VW × VH Einheiten, y wächst nach unten; GROUND ist die Mondoberfläche.
+   Der Abwehrturm steht in der Mitte (TOWER), die Kuppeln links und rechts davon (DOMES). */
+const VW = 400, VH = 500, GROUND = 474;
+const TOWER = [VW / 2, GROUND - 6];
+const DOMES = [45, 105, 160, 240, 295, 355];           // x-Positionen der Kuppeln
+const DOME_R = 17;
+const CHARGE_SPEED = 430;                              // Tempo einer Abwehrladung (Einheiten/s)
+const CLOUD_R = 34, CLOUD_GROW = 0.45, CLOUD_HOLD = 0.2, CLOUD_FADE = 0.4;   // große Abwehrwolke
+const CHAIN_R = 17, CHAIN_DUR = 0.55;                  // kleine Wolke eines zerstörten Meteors
+const CROSS_SPEED = 260;                               // Fadenkreuz per Tasten
+const METEOR_POINTS = 25, DOME_BONUS = 100, AMMO_BONUS = 10;
+// Spielstärke → Grundtempo der Meteore, Anteil, der sich unterwegs teilt, Abwehrwolken je Welle.
+const LEVELS = { 1: { speed: 32, split: 0, ammo: 18 }, 2: { speed: 40, split: 0.08, ammo: 17 }, 3: { speed: 48, split: 0.14, ammo: 16 },
+                 4: { speed: 56, split: 0.2, ammo: 15 }, 5: { speed: 64, split: 0.26, ammo: 14 } };
+
+// Je Welle 10 % schneller; Zahl der Meteore je Welle.
+function waveSpeed(wave) { return 1 + 0.1 * (wave - 1); }
+function waveCount(wave, strength) { return 8 + 2 * wave + strength; }
+
+// Radius einer Abwehrwolke nach age Sekunden: wachsen, kurz halten, schrumpfen; 0 = vorbei.
+function cloudRadius(age) {
+  if (age < CLOUD_GROW) return CLOUD_R * (age / CLOUD_GROW);
+  if (age < CLOUD_GROW + CLOUD_HOLD) return CLOUD_R;
+  const k = (age - CLOUD_GROW - CLOUD_HOLD) / CLOUD_FADE;
+  return k < 1 ? CLOUD_R * (1 - k) : 0;
+}
+// Kleine Kettenwolke: wächst und schrumpft gleichmäßig.
+function chainRadius(age) { const k = age / CHAIN_DUR; return k < 1 ? CHAIN_R * Math.sin(Math.PI * k) : 0; }
+
+const GAME = scoreGame("meteore", "Welle");
+
+/* ===== Meteorschauer: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  /* Zustand der laufenden Partie:
+     domes: steht Kuppel i noch?; meteors: { x0, y0 (Start), x, y, vx, vy, split (teilt sich bei
+     dieser Höhe, sonst null) }; charges: fliegende Abwehrladungen { x, y, tx, ty };
+     clouds: Wolken { x, y, age, chain } (chain = kleine Kettenwolke); impacts: Einschläge (nur Bild);
+     toSpawn/spawnIn: noch kommende Meteore der Welle und Sekunden bis zum nächsten;
+     cross: Fadenkreuz { x, y }; mode/freeze wie in den anderen Weltraum-Spielen. */
+  let word = "", cfg = null, strength = 1, limit = 0, wave = 1, rnd = null, stars = [];
+  let domes = [], meteors = [], charges = [], clouds = [], impacts = [], ammo = 0, toSpawn = 0, spawnIn = 0;
+  let cross = { x: VW / 2, y: VH / 2 }, points = 0, mode = "ready", freeze = 0, note = "";
+  let playing = false, timeUp = false, t = 0, scale = 1, timeLeft = null, colors = {};
+  const fx = sparks();   // Funken (nur Bild)
+
+  const cv = $("cv"), ctx = cv.getContext("2d");
+  const held = heldKeys($("play"), { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" });
+  holdButtons(".pad button[data-hold]", held);
+  const loop = gameLoop(step);
+
+  function readColors() {
+    colors = cssColors({ ink: "--ink", panel: "--panel", muted: "--muted", accent: "--accent", lamp: "--lamp",
+                         bad: "--bad", ok: "--ok", warn: "--warn", line: "--line", soft: "--accent-soft" });
+  }
+
+  // Start: Einstellungen übernehmen, alle Kuppeln aufbauen, erste Welle vorbereiten, Schleife starten.
+  UI.start((p) => {
+    word = p.word; strength = p.level; limit = p.limit; cfg = LEVELS[strength];
+    wave = 1; points = 0; timeUp = false; t = 0;
+    domes = DOMES.map(() => true);
+    stars = makeStars(seeded("meteore", word, "sterne"), 80, VW, GROUND - 20);
+    $("meta").textContent = levelText(strength) + " · " + limitText(limit);
+    $("timeBox").hidden = !limit;
+    timeLeft = limitWatch(limit, $("time"));
+    readColors(); scale = fitCanvas(cv, VW);
+    newWave();
+    playing = true;
+    loop.start();
+    $("play").focus();
+  });
+
+  window.addEventListener("resize", () => { if (playing) { scale = fitCanvas(cv, VW); draw(); } });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); if (playing) draw(); });
+
+  // Neue Welle: volle Munition, Zahl der Meteore festlegen; eigene Zufallsquelle je Welle.
+  function newWave() {
+    rnd = seeded("meteore", word, strength, wave);
+    meteors = []; charges = []; clouds = []; impacts = []; fx.clear();
+    ammo = cfg.ammo;
+    toSpawn = waveCount(wave, strength);
+    spawnIn = 1;
+    mode = "ready"; freeze = 1.4;
+  }
+
+  function addPoints(n) { points += n; bump($("score")); }
+
+  // Ein Bild weiterrechnen und zeichnen; endet die Zeit, ist Schluss.
+  function step(dt) {
+    t += dt;
+    if (timeLeft()) { timeUp = true; return end(); }
+    update(dt);
+    if (playing) draw();
+  }
+
+  function update(dt) {
+    for (const m of impacts) m.t -= dt;
+    impacts = impacts.filter((m) => m.t > 0);
+    fx.update(dt);
+    moveCross(dt);
+    if (mode !== "play") { if ((freeze -= dt) <= 0) afterFreeze(); return; }
+    spawn(dt);
+    moveMeteors(dt);
+    moveCharges(dt);
+    burnClouds(dt);
+    // Welle vorbei, wenn nichts mehr kommt und alles verglüht ist.
+    if (mode === "play" && !toSpawn && !meteors.length && !charges.length && !clouds.length) finishWave();
+  }
+
+  // Ende einer Pause: „ready“ → los; „clear“ → nächste Welle; „over“ → Spielende.
+  function afterFreeze() {
+    if (mode === "ready") mode = "play";
+    else if (mode === "clear") { wave++; newWave(); }
+    else if (mode === "over") end();
+  }
+
+  // Fadenkreuz mit Tasten oder Knöpfen bewegen (nicht unter den Boden).
+  function moveCross(dt) {
+    const dx = (held.has("right") ? 1 : 0) - (held.has("left") ? 1 : 0), dy = (held.has("down") ? 1 : 0) - (held.has("up") ? 1 : 0);
+    cross.x = clamp(cross.x + dx * CROSS_SPEED * dt, 5, VW - 5);
+    cross.y = clamp(cross.y + dy * CROSS_SPEED * dt, 5, GROUND - 40);
+  }
+
+  /* Nächsten Meteor losschicken: Start oben an zufälliger Stelle, Ziel eine stehende Kuppel
+     (selten der Boden daneben). Manche teilen sich später auf der Höhe „split“. */
+  function spawn(dt) {
+    if (!toSpawn || (spawnIn -= dt) > 0) return;
+    spawnIn = (0.6 + rnd() * 1.1) / waveSpeed(wave);
+    toSpawn--;
+    const split = rnd() < cfg.split ? 120 + rnd() * 140 : null;
+    launch(10 + rnd() * (VW - 20), -8, split);
+  }
+
+  // Meteor von (x, y) auf ein Ziel am Boden starten.
+  function launch(x, y, split) {
+    const standing = DOMES.filter((_, i) => domes[i]);
+    const tx = standing.length && rnd() < 0.85 ? standing[randInt(rnd, standing.length)] : 10 + rnd() * (VW - 20);
+    const dx = tx - x, dy = GROUND - y, len = Math.hypot(dx, dy), v = cfg.speed * waveSpeed(wave);
+    meteors.push({ x0: x, y0: y, x, y, vx: (dx / len) * v, vy: (dy / len) * v, split });
+  }
+
+  // Meteore bewegen; teilen, wenn die Teilungshöhe erreicht ist; am Boden einschlagen.
+  function moveMeteors(dt) {
+    const born = [];
+    meteors = meteors.filter((m) => {
+      m.x += m.vx * dt; m.y += m.vy * dt;
+      if (m.split !== null && m.y >= m.split) {
+        m.split = null;
+        for (let k = 0; k < 2; k++) born.push([m.x, m.y]);
+      }
+      if (m.y < GROUND - 4) return true;
+      impacts.push({ x: m.x, y: GROUND, t: 0.6, dur: 0.6, r: 26, color: colors.bad });
+      fx.burst(m.x, GROUND - 2, colors.warn, 18, 140, 0.8, 200);
+      SFX.play("boom");
+      DOMES.forEach((dx, i) => { if (domes[i] && Math.abs(dx - m.x) < DOME_R + 6) domes[i] = false; });
+      if (!domes.some(Boolean)) { mode = "over"; freeze = 2; note = "Alle Kuppeln zerstört"; }
+      return false;
+    });
+    for (const [x, y] of born) launch(x, y, null);
+  }
+
+  // Abwehrladungen fliegen geradlinig zum Ziel und gehen dort als Wolke auf.
+  function moveCharges(dt) {
+    charges = charges.filter((c) => {
+      const dx = c.tx - c.x, dy = c.ty - c.y, len = Math.hypot(dx, dy), s = CHARGE_SPEED * dt;
+      if (len <= s) { clouds.push({ x: c.tx, y: c.ty, age: 0, chain: false }); return false; }
+      c.x += (dx / len) * s; c.y += (dy / len) * s;
+      return true;
+    });
+  }
+
+  // Wolken altern; jeder Meteor innerhalb einer Wolke zerfällt und hinterlässt eine Kettenwolke.
+  function burnClouds(dt) {
+    for (const c of clouds) c.age += dt;
+    clouds = clouds.filter((c) => (c.chain ? chainRadius(c.age) : cloudRadius(c.age)) > 0 || c.age < 0.05);
+    for (const c of clouds) {
+      const r = c.chain ? chainRadius(c.age) : cloudRadius(c.age);
+      meteors = meteors.filter((m) => {
+        if (Math.hypot(m.x - c.x, m.y - c.y) > r) return true;
+        addPoints(METEOR_POINTS);
+        clouds.push({ x: m.x, y: m.y, age: 0, chain: true });
+        fx.burst(m.x, m.y, colors.lamp, 10, 90);
+        SFX.play("pop", 0.8 + Math.random() * 0.6);
+        return false;
+      });
+    }
+  }
+
+  // Welle geschafft: Bonus für Kuppeln und übrige Munition; alle drei Wellen eine Kuppel zurück.
+  function finishWave() {
+    const standing = domes.filter(Boolean).length;
+    addPoints(DOME_BONUS * standing + AMMO_BONUS * ammo);
+    note = "Welle geschafft!";
+    if (wave % 3 === 0) {
+      const i = domes.indexOf(false);
+      if (i >= 0) { domes[i] = true; note = "Kuppel wieder aufgebaut"; }
+    }
+    mode = "clear"; freeze = 1.8;
+    SFX.play("level");
+  }
+
+  // Abwehrladung zum Punkt (x, y) schicken – nur im Spiel, mit Munition und über dem Turm.
+  function fire(x, y) {
+    if (!playing || mode !== "play" || ammo <= 0 || y > GROUND - 30) return;
+    ammo--;
+    charges.push({ x: TOWER[0], y: TOWER[1] - 10, tx: x, ty: y });
+    SFX.play("shoot");
+  }
+
+  // Zeichnen: Sterne, Meteore mit glühendem Schweif, Ladungen, leuchtende Wolken, Mondboden,
+  // Glaskuppeln, Turm, Funken, Fadenkreuz, Texte.
+  function draw() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    drawStars(ctx, stars, colors.ink, t, 0, 0);
+    ctx.lineCap = "round";
+    for (const m of meteors) {
+      const tail = ctx.createLinearGradient(m.x0, m.y0, m.x, m.y);
+      tail.addColorStop(0, shade(colors.warn, 0, 0)); tail.addColorStop(1, shade(colors.warn, 0.2, 0.8));
+      ctx.strokeStyle = tail; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(m.x0, m.y0); ctx.lineTo(m.x, m.y); ctx.stroke();
+      halo(ctx, m.x, m.y, 12, colors.warn, 0.7);
+      glow(ctx, colors.warn, 8);
+      orb(ctx, m.x, m.y, 4, colors.warn);
+      glow(ctx);
+    }
+    ctx.strokeStyle = colors.accent; ctx.lineWidth = 1.5;
+    for (const c of charges) {
+      const trail = ctx.createLinearGradient(TOWER[0], TOWER[1] - 10, c.x, c.y);
+      trail.addColorStop(0, shade(colors.accent, 0, 0)); trail.addColorStop(1, shade(colors.accent, 0.3, 0.9));
+      ctx.strokeStyle = trail; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(TOWER[0], TOWER[1] - 10); ctx.lineTo(c.x, c.y); ctx.stroke();
+      halo(ctx, c.x, c.y, 8, colors.accent, 0.9);
+      ctx.strokeStyle = colors.accent; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(c.tx - 4, c.ty - 4); ctx.lineTo(c.tx + 4, c.ty + 4);   // Zielmarke ×
+      ctx.moveTo(c.tx + 4, c.ty - 4); ctx.lineTo(c.tx - 4, c.ty + 4); ctx.stroke();
+    }
+    ctx.save(); ctx.globalCompositeOperation = "lighter";
+    for (const c of clouds) {
+      const r = c.chain ? chainRadius(c.age) : cloudRadius(c.age), col = c.chain ? colors.lamp : colors.accent;
+      if (r <= 0) continue;
+      const g = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, r);
+      g.addColorStop(0, shade(col, 0.7, 0.85)); g.addColorStop(0.55, shade(col, 0.1, 0.45)); g.addColorStop(1, shade(col, 0, 0.12));
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(c.x, c.y, r, 0, 2 * Math.PI); ctx.fill();
+      ctx.strokeStyle = shade(col, 0.3, 0.8); ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(c.x, c.y, r, 0, 2 * Math.PI); ctx.stroke();
+    }
+    ctx.restore();
+    drawBursts(ctx, impacts);
+    // Mondboden mit Verlauf und Kratern
+    const ground = ctx.createLinearGradient(0, GROUND, 0, VH);
+    ground.addColorStop(0, "#4a4f7a"); ground.addColorStop(1, "#1c1f3a");
+    ctx.fillStyle = ground;
+    ctx.fillRect(0, GROUND, VW, VH - GROUND);
+    ctx.fillStyle = "rgba(0,0,0,.25)";
+    for (const [cx, w] of [[20, 14], [130, 10], [200, 18], [270, 9], [330, 15], [385, 8]]) {
+      ctx.beginPath(); ctx.ellipse(cx, GROUND + 13, w, 3, 0, 0, 2 * Math.PI); ctx.fill();
+    }
+    ctx.fillStyle = "rgba(160,170,255,.5)"; ctx.fillRect(0, GROUND, VW, 1.5);
+    DOMES.forEach((x, i) => {
+      if (domes[i]) {   // Glaskuppel mit Lichtern
+        const g = ctx.createRadialGradient(x - 5, GROUND - 10, 2, x, GROUND, DOME_R);
+        g.addColorStop(0, "rgba(255,255,255,.85)"); g.addColorStop(0.35, shade(colors.accent, 0.4, 0.55)); g.addColorStop(1, shade(colors.accent, -0.2, 0.35));
+        glow(ctx, colors.accent, 10);
+        ctx.fillStyle = g; ctx.strokeStyle = shade(colors.accent, 0.4); ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(x, GROUND, DOME_R, Math.PI, 2 * Math.PI); ctx.fill(); ctx.stroke();
+        glow(ctx);
+        ctx.fillStyle = colors.lamp;
+        for (const dx of [-7, 0, 7]) { ctx.beginPath(); ctx.arc(x + dx, GROUND - 4, 1.2, 0, 2 * Math.PI); ctx.fill(); }
+      } else {
+        ctx.fillStyle = colors.muted;                       // Trümmer
+        for (const dx of [-10, -3, 5, 11]) ctx.fillRect(x + dx, GROUND - 4 - Math.abs(dx) / 4, 4, 4);
+        halo(ctx, x, GROUND - 3, 10, colors.warn, 0.25 + 0.15 * Math.sin(t * 6 + i));   // Glut
+      }
+    });
+    const tower = ctx.createLinearGradient(TOWER[0] - 13, 0, TOWER[0] + 13, 0);   // Abwehrturm
+    tower.addColorStop(0, "#9aa2d8"); tower.addColorStop(0.5, "#e8eaff"); tower.addColorStop(1, "#5a5f99");
+    ctx.fillStyle = tower;
+    ctx.beginPath(); ctx.moveTo(TOWER[0] - 13, GROUND); ctx.lineTo(TOWER[0] - 5, TOWER[1] - 12);
+    ctx.lineTo(TOWER[0] + 5, TOWER[1] - 12); ctx.lineTo(TOWER[0] + 13, GROUND); ctx.closePath(); ctx.fill();
+    halo(ctx, TOWER[0], TOWER[1] - 13, 7 + Math.sin(t * 4), ammo ? colors.ok : colors.bad, 0.9);
+    fx.draw(ctx);
+    // Fadenkreuz (leuchtend, dreht sich langsam)
+    ctx.save(); ctx.translate(cross.x, cross.y); ctx.rotate(t * 0.8);
+    glow(ctx, colors.ok, 6);
+    ctx.strokeStyle = colors.ok; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(0, 0, 8, 0, 2 * Math.PI);
+    ctx.moveTo(-13, 0); ctx.lineTo(-4, 0); ctx.moveTo(4, 0); ctx.lineTo(13, 0);
+    ctx.moveTo(0, -13); ctx.lineTo(0, -4); ctx.moveTo(0, 4); ctx.lineTo(0, 13);
+    ctx.stroke();
+    ctx.restore();
+    const msg = mode === "ready" ? "Welle " + wave : mode === "play" ? "" : note;
+    if (msg) drawBanner(ctx, msg, VW / 2, VH * 0.45, 20, colors);
+    $("score").textContent = points;
+    $("domes").textContent = domes.filter(Boolean).length;
+    $("ammo").textContent = ammo;
+    $("ammo").classList.toggle("low", ammo <= 3);
+    $("wave").textContent = wave;
+  }
+
+  // Maus/Finger: Fadenkreuz dorthin und sofort auslösen.
+  cv.addEventListener("pointerdown", (ev) => {
+    ev.preventDefault();
+    $("play").focus();
+    const [x, y] = pointerAt(cv, ev, VW);
+    cross = { x, y: Math.min(y, GROUND - 40) };
+    fire(x, y);
+  });
+  cv.addEventListener("pointermove", (ev) => { if (ev.pointerType === "mouse") { const [x, y] = pointerAt(cv, ev, VW); cross = { x, y: Math.min(y, GROUND - 40) }; } });
+  // Tastatur und Knopf: am Fadenkreuz auslösen (Leertaste nicht wiederholen, wenn gehalten).
+  $("play").addEventListener("keydown", (ev) => { if (ev.key === " ") { ev.preventDefault(); if (!ev.repeat) fire(cross.x, cross.y); } });
+  $("fireBtn").addEventListener("pointerdown", (ev) => { ev.preventDefault(); fire(cross.x, cross.y); });
+
+  // Spielende: Schleife anhalten, Ergebnis zeigen.
+  function end() {
+    if (!playing) return;
+    playing = false;
+    loop.stop();
+    draw();
+    UI.finish({
+      title: (timeUp ? "Zeit abgelaufen – " : "Spiel vorbei – ") + points + " Punkte",
+      text: "Bis Welle " + wave + " gekommen. Deine Ergebniszeile:",
+      fields: [levelText(strength), limitText(limit), points + " Punkte", "Welle " + wave],
+      delay: 1200,
+    });
+  }
+})();

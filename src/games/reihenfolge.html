@@ -1,0 +1,192 @@
+@@title Reihenfolge
+@@sub Ein Sortierquiz.
+@@genre Wissen
+@@css
+  /* Aufgabe, darunter die Liste der Dinge; jede Zeile mit Knöpfen ↑ ↓ zum Verschieben. Nach dem Abgeben zeigt
+     jede Zeile ihren Wert: .ok = richtiger Platz, .bad = falscher Platz. */
+  .task { font-weight: 600; margin: 0 0 6px; }
+  .items { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .items li { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border-radius: 8px; background: var(--cell); border: 1px solid var(--line); }
+  .items li .txt { flex: 1; }
+  .items li .val { font: 700 .9rem ui-monospace, Consolas, monospace; text-align: right; white-space: nowrap; }
+  .items li button { padding: 6px 10px; touch-action: manipulation; }
+  .items li.ok { border-color: var(--ok); } .items li.ok .val { color: var(--ok); }
+  .items li.bad { border-color: var(--bad); } .items li.bad .val { color: var(--bad); }
+  .axis { color: var(--muted); font-size: .85rem; margin-top: 4px; }
+  /* Aufwertung: Zeilen als Karten, Ergebnis farbig hinterlegt */
+  .items li { background: linear-gradient(180deg, var(--panel), var(--cell)); box-shadow: 0 1px 3px rgba(0, 0, 0, .06); transition: transform .15s; }
+  .items li.ok { background: color-mix(in srgb, var(--ok) 12%, var(--panel)); box-shadow: 0 0 10px color-mix(in srgb, var(--ok) 25%, transparent); }
+  .items li.bad { background: color-mix(in srgb, var(--bad) 10%, var(--panel)); }
+  .items li button { border-radius: 50%; width: 34px; height: 34px; padding: 0; }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 4 Min), 2. Spielstärke (Dinge je Runde), 3. Satz, ab 4. Anzahl Runden.
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in reihenfolge.txt. -->
+{{levels:3 Dinge je Runde|4 Dinge|5 Dinge|6 Dinge|7 Dinge}}
+{{limit:4}}
+{{set:Reihen|4 Runden|vergleich_eigene.txt}}
+{{example:Kaf5fe2e0|Zeitlimit 5 Minuten, Stärke 2 (4 Dinge je Runde), Standard-Reihen, 4 Runden}}
+@@rules
+        <li>Jede Runde zeigt ein paar <b>Dinge</b> und eine Aufgabe, zum Beispiel „vom höchsten zum niedrigsten Berg“. Bring sie in diese Reihenfolge.</li>
+        <li>Mit ↑ und ↓ verschiebst du ein Ding; „Abgeben“ zeigt die Werte und wertet die Runde.</li>
+        <li>Punkte je Runde: bis zu 100 für richtig geordnete Paare (jedes Paar, das richtig herum steht, zählt), dazu 50 extra, wenn alles stimmt.</li>
+        <li>Wer die meisten Punkte hat, gewinnt; bei Gleichstand die kürzere Zeit.</li>
+@@game
+    <!-- Kopf mit Uhr, Runde und Punkten; darunter Aufgabe, Liste (per JS) und „Abgeben“. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Runde <b id="num">1</b> · Punkte <b id="pts">0</b></div>
+      </div>
+      <p class="task" id="task"></p>
+      <div class="axis">▲ oben</div>
+      <ul class="items" id="items"></ul>
+      <div class="axis">▼ unten</div>
+      <div class="row"><button class="primary" id="doneBtn">Abgeben</button></div>
+      <p class="hint" id="msg"></p>
+    </div>
+@@js
+{{include:wordsource.js}}
+{{include:compare.js}}
+
+/* ===== Reihenfolge: Logik ===== */
+const STD_ROWS = parseCompareText({{text:vergleich.txt}}), OWN_ROWS = parseCompareText({{text:vergleich_eigene.txt}});
+// Spielstärke → Dinge je Runde; Runden ohne Anzahl im Codewort; Bonus, wenn alles stimmt.
+const LEVELS = { 1: 3, 2: 4, 3: 5, 4: 6, 5: 7 }, DEFAULT_ROUNDS = 4, EXACT_BONUS = 50;
+
+// Reihen mit mindestens n verschiedenen Zahlen (nur die taugen für n Dinge je Runde).
+function usable(rows, n) { return rows.filter((r) => new Set(r.items.map((x) => x[1])).size >= n); }
+
+// Satz und Rundenzahl aus dem Codewort; je Reihe höchstens eine Runde. Liefert { tag, rows, count } oder einen Fehlertext.
+function orderSource(word, level) {
+  const n = LEVELS[level], own = wordCode(word).set === 1;
+  const s = wordSource(word, usable(STD_ROWS, n).length, usable(OWN_ROWS, n).length, DEFAULT_ROUNDS, "Reihen (mit genug Dingen)", "vergleich_eigene.txt");
+  if (typeof s === "string") return s;
+  return { tag: own ? contentTag(OWN_ROWS) : "Standard", rows: usable(own ? OWN_ROWS : STD_ROWS, n), count: s.count };
+}
+
+// Runden aus dem Codewort: verschiedene Reihen, je Runde n Dinge mit verschiedenen Zahlen, gemischt.
+function generate(word, level, src) {
+  const n = LEVELS[level], rnd = seeded("reihenfolge", word, level, src.tag);
+  return shuffle(src.rows.slice(), rnd).slice(0, src.count).map((row) => {
+    const pick = [], seen = new Set();
+    for (const it of shuffle(row.items.slice(), rnd)) if (pick.length < n && !seen.has(it[1])) { pick.push(it); seen.add(it[1]); }
+    // Nie schon richtig sortiert anfangen: dann die beiden obersten tauschen.
+    if (roundPoints(pick).exact) [pick[0], pick[1]] = [pick[1], pick[0]];
+    return { sort: row.sort, unit: row.unit, items: pick };
+  });
+}
+
+// Wertung: Anteil der Paare in richtiger Reihenfolge (größere Zahl oben) plus Bonus bei voller Richtigkeit.
+function roundPoints(order) {
+  let good = 0, all = 0;
+  for (let i = 0; i < order.length; i++) for (let j = i + 1; j < order.length; j++) { all++; if (order[i][1] > order[j][1]) good++; }
+  const exact = good === all;
+  return { points: Math.round((100 * good) / all) + (exact ? EXACT_BONUS : 0), exact };
+}
+
+/* Beschreibung für common.js. Ergebniszeile: Stärke | <n> Runden <Satz> | Limit | n Punkte | x/y exakt | Zeit.
+   Rangliste: mehr Punkte zuerst, dann kürzere Zeit. */
+const GAME = {
+  id: "reihenfolge",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 6) return null;
+    const level = parseLevel(f[0]), set = /^(\d+) Runden (Standard|Datei [0-9A-Z]{4})$/.exec(f[1]), limit = parseLimit(f[2]);
+    const points = parseCount(f[3], "Punkte"), ex = parseRatio(f[4], "exakt"), tenths = parseTenths(f[5]);
+    return level && set && limit !== null && points !== null && ex && tenths !== null
+      ? { level, count: Number(set[1]), set: set[2], limit, points, exact: ex[0], total: ex[1], tenths } : null;
+  },
+  group: (r) => levelText(r.level) + " · " + r.count + " Runden " + r.set + " · " + limitText(r.limit),
+  compare: (a, b) => (b.points - a.points) || (a.tenths - b.tenths),
+  columns: ["Punkte", "Exakt", "Zeit"],
+  cells: (r) => [String(r.points), r.exact + "/" + r.total, fmtTenths(r.tenths)],
+};
+
+/* ===== Reihenfolge: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // rounds: Aufgaben; idx: aktuelle Runde; order: aktuelle Reihenfolge; exact: ganz richtige Runden;
+  // shown: nach dem Abgeben werden die Werte gezeigt (keine Änderungen mehr).
+  let rounds = [], idx = 0, order = [], exact = 0, points = 0, tag = "", clk = null, playing = false, shown = false;
+
+  UI.start((p) => {
+    const src = orderSource(p.word, p.level);
+    if (typeof src === "string") return src;
+    tag = src.count + " Runden " + src.tag;
+    rounds = generate(p.word, p.level, src);
+    idx = 0; exact = 0; points = 0;
+    $("pts").textContent = "0";
+    $("meta").textContent = levelText(p.level) + " · " + limitText(p.limit);
+    playing = true;
+    startRound();
+    clk = UI.clock($("clock"), p.limit, () => end());
+  });
+
+  function startRound() {
+    order = rounds[idx].items.slice(); shown = false;
+    $("num").textContent = idx + 1 + "/" + rounds.length;
+    $("task").textContent = "Ordne " + rounds[idx].sort + ".";
+    $("msg").textContent = "";
+    $("doneBtn").disabled = false;
+    draw();
+  }
+
+  // Liste zeichnen; nach dem Abgeben mit Wert und Markierung richtig/falsch.
+  function draw() {
+    const R = rounds[idx], sorted = order.slice().sort((a, b) => b[1] - a[1]);
+    $("items").replaceChildren(...order.map((it, i) => {
+      const li = el("li", shown ? (sorted[i] === it ? "ok" : "bad") : "");
+      li.appendChild(el("span", "txt", it[0]));
+      if (shown) li.appendChild(el("span", "val", valueText(it[1], R.unit)));
+      else {
+        const up = el("button", "", "↑"), dn = el("button", "", "↓");
+        up.disabled = i === 0; dn.disabled = i === order.length - 1;
+        up.setAttribute("aria-label", "Nach oben"); dn.setAttribute("aria-label", "Nach unten");
+        up.addEventListener("click", () => swap(i, i - 1));
+        dn.addEventListener("click", () => swap(i, i + 1));
+        li.append(up, dn);
+      }
+      return li;
+    }));
+  }
+
+  function swap(i, j) { if (playing && !shown) { [order[i], order[j]] = [order[j], order[i]]; draw(); SFX.play("whoosh", 2); } }
+
+  // Abgeben: Runde werten, Werte zeigen, nach kurzer Pause die nächste Runde.
+  $("doneBtn").addEventListener("click", () => {
+    if (!playing || shown) return;
+    const r = roundPoints(order);
+    points += r.points; exact += r.exact; shown = true;
+    $("pts").textContent = points;
+    $("doneBtn").disabled = true;
+    SFX.play(r.exact ? "level" : r.points ? "pop" : "bad");
+    $("msg").textContent = "+" + r.points + (r.exact ? " – alles richtig!" : " – grün: richtiger Platz, rot: falscher Platz.");
+    draw();
+    setTimeout(() => { if (!playing) return; if (++idx < rounds.length) startRound(); else end(); }, r.exact ? 1600 : 3200);
+  });
+
+  // Spielende: alle Runden in richtiger Reihenfolge mit Werten zeigen.
+  function end() {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player;
+    const tbl = el("table", "sol"), head = el("tr");
+    for (const h of ["Runde", "Ding", "Wert"]) head.appendChild(el("th", "", h));
+    tbl.appendChild(el("thead")).appendChild(head);
+    const body = tbl.appendChild(el("tbody"));
+    rounds.forEach((R, i) => R.items.slice().sort((a, b) => b[1] - a[1]).forEach((it, k) => {
+      const tr = body.appendChild(el("tr"));
+      tr.appendChild(el("td", "", k ? "" : String(i + 1)));
+      tr.appendChild(el("td", "", it[0]));
+      tr.appendChild(el("td", "num", valueText(it[1], R.unit)));
+    }));
+    UI.finish({
+      title: points + " Punkte!",
+      ok: idx >= rounds.length,
+      text: (idx < rounds.length ? "Zeit abgelaufen. " : "") + exact + " von " + rounds.length + " Runden ganz richtig. Deine Ergebniszeile:",
+      fields: [levelText(p.level), tag, limitText(p.limit), points + " Punkte", exact + "/" + rounds.length + " exakt", fmtTenths(t)],
+      extra: UI.solution("Richtige Reihenfolge", "", tbl),
+      delay: 300,
+    });
+  }
+})();

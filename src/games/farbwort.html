@@ -1,0 +1,179 @@
+@@title Farbwort
+@@sub Ein Reaktionsspiel mit Farben.
+@@known Stroop-Test
+@@genre Reaktion
+@@css
+  /* Farben des Spiels, in Hell und Dunkel gut unterscheidbar (eigene Werte, nicht --p1 … --p6,
+     weil dort Rot und Orange zu nah beieinander liegen). */
+  :root { --c-rot: #d32f2f; --c-blau: #1e63c6; --c-gruen: #2e8b3a; --c-gelb: #c99400; --c-lila: #8e44ad; --c-orange: #ef7d00; }
+  @media (prefers-color-scheme: dark) {
+    :root { --c-rot: #ff5a52; --c-blau: #5b9be0; --c-gruen: #4cc764; --c-gelb: #ffd24a; --c-lila: #c08ae6; --c-orange: #ff9a3c; }
+  }
+  /* Das Wort groß in der Mitte; darunter je Farbe ein Knopf mit Farbtupfer und Namen. Zeitbalken über dem Wort. */
+  .word { text-align: center; font: 800 clamp(2.4rem, 13vw, 4rem)/1 system-ui, sans-serif; letter-spacing: .04em; min-height: 1.3em; margin: 14px 0 18px; }
+  .bar { height: 6px; border-radius: 3px; background: var(--muted); width: 100%; transform-origin: left; }
+  .colors { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .colors button { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 14px 6px; touch-action: manipulation; }
+  .colors button .dot { width: 18px; height: 18px; border-radius: 50%; flex: none; }
+  .colors button.right { border-color: var(--ok); box-shadow: inset 0 0 0 2px var(--ok); }
+  .colors button.wrong { border-color: var(--bad); box-shadow: inset 0 0 0 2px var(--bad); }
+  .gain { text-align: center; font-weight: 700; min-height: 1.5em; margin: 10px 0 0; }
+  .countdown { text-align: center; font: 700 3rem/1 ui-monospace, Consolas, monospace; color: var(--muted); }
+  /* Aufwertung: Farbknöpfe mit glänzenden Punkten, Wort mit Schatten */
+  .word { text-shadow: 0 3px 10px rgba(0, 0, 0, .18); }
+  .colors button .dot { width: 22px; height: 22px; box-shadow: inset 0 -2px 3px rgba(0, 0, 0, .3), inset 0 2px 2px rgba(255, 255, 255, .5); }
+  .colors button.right { background: color-mix(in srgb, var(--ok) 14%, var(--panel)); box-shadow: inset 0 0 0 2px var(--ok), 0 0 14px color-mix(in srgb, var(--ok) 40%, transparent); }
+  .colors button.wrong { background: color-mix(in srgb, var(--bad) 12%, var(--panel)); animation: uFlashBad .45s; }
+  .bar { background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+@@setup
+<!-- Ziffern im Codewort: 1. Platzhalter (kein Zeitlimit), 2. Spielstärke (Zahl der Farben und Wörter, Zeit je Wort).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in farbwort.txt. -->
+{{levels:3 Farben · 20 Wörter · 3 s|4 Farben · 24 Wörter · 2,6 s|4 Farben · 28 Wörter · 2,2 s|5 Farben · 32 Wörter · 2 s|6 Farben · 36 Wörter · 1,8 s}}
+{{example:Kaf0fe2e|Stärke 2 (4 Farben, 24 Wörter) (die 0 vorne ist nur Platzhalter)}}
+@@rules
+        <li>Es erscheint ein <b>Farbwort</b>, zum Beispiel „ROT“ – aber in einer anderen Farbe geschrieben. Tippe die <b>Farbe der Schrift</b> an, nicht das, was da steht.</li>
+        <li>Tastatur: Ziffern <kbd>1</kbd> bis <kbd>6</kbd> (Knöpfe von links oben nach rechts unten).</li>
+        <li>Richtig: 20 Punkte plus bis zu 80 für Schnelligkeit. Falsch oder zu langsam: 0.</li>
+        <li>Wer die meisten Punkte hat, gewinnt; bei Gleichstand zählen mehr richtige Antworten. Ein Zeitlimit gibt es nicht.</li>
+@@game
+    <!-- Kopf mit Punkten, Wortnummer und richtigen Antworten; darunter Zeitbalken, Wort und Farbknöpfe. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta"><span id="meta"></span><br>Wort <b id="num">0</b> · richtig <b id="right">0</b></div>
+      </div>
+      <div class="bar" id="bar"></div>
+      <div class="word" id="fword"></div>
+      <div class="colors" id="colors"></div>
+      <p class="gain" id="gain"></p>
+    </div>
+@@js
+/* ===== Farbwort: Logik ===== */
+// Farben in fester Reihenfolge: Name (wie angezeigt) und CSS-Variable.
+const COLORS = [["ROT", "--c-rot"], ["BLAU", "--c-blau"], ["GRÜN", "--c-gruen"], ["GELB", "--c-gelb"], ["LILA", "--c-lila"], ["ORANGE", "--c-orange"]];
+// Spielstärke → Zahl der Farben, Wörter, Zeit je Wort (ms) und Anteil der Wörter, bei denen Wort und Farbe übereinstimmen.
+const LEVELS = { 1: { k: 3, count: 20, show: 3000, same: 0.3 }, 2: { k: 4, count: 24, show: 2600, same: 0.25 }, 3: { k: 4, count: 28, show: 2200, same: 0.2 },
+                 4: { k: 5, count: 32, show: 2000, same: 0.15 }, 5: { k: 6, count: 36, show: 1800, same: 0.1 } };
+const BASE_POINTS = 20, FAST_POINTS = 80;
+
+/* Wörter aus dem Codewort: je Wort der Farbname (word) und die Schriftfarbe (ink), beide Indizes in COLORS.
+   Nie zweimal hintereinander dieselbe Schriftfarbe. Gleiches Codewort → gleiche Folge für alle. */
+function generate(word, level) {
+  const { k, count, same } = LEVELS[level], rnd = seeded("farbwort", word, level), list = [];
+  let last = -1;
+  for (let i = 0; i < count; i++) {
+    let ink;
+    do ink = randInt(rnd, k); while (ink === last);
+    let w = ink;
+    if (rnd() >= same) do w = randInt(rnd, k); while (w === ink);
+    list.push({ word: w, ink });
+    last = ink;
+  }
+  return list;
+}
+
+// Punkte für eine richtige Antwort: 20 sicher, dazu bis zu 80 je nach Schnelligkeit.
+function answerPoints(ms, show) { return BASE_POINTS + Math.round(FAST_POINTS * Math.max(0, 1 - ms / show)); }
+
+/* Beschreibung für common.js. Ergebniszeile: Stärke | n Punkte | x/y richtig | Ø n ms.
+   Rangliste: mehr Punkte zuerst, dann mehr richtige, dann schnellere Antworten. */
+const GAME = {
+  id: "farbwort",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 4) return null;
+    const level = parseLevel(f[0]), points = parseCount(f[1], "Punkte"), ok = parseRatio(f[2], "richtig"), avg = /^Ø (\d+) ms$/.exec(f[3]);
+    return level && points !== null && ok && avg ? { level, points, right: ok[0], total: ok[1], avg: Number(avg[1]) } : null;
+  },
+  group: (r) => levelText(r.level),
+  compare: (a, b) => (b.points - a.points) || (b.right - a.right) || (a.avg - b.avg),
+  columns: ["Punkte", "Richtig", "Ø Antwort"],
+  cells: (r) => [String(r.points), r.right + "/" + r.total, r.avg + " ms"],
+};
+
+/* ===== Farbwort: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // list: Wörter; i: aktuelles; btns: Farbknöpfe; open: Antwort möglich; sumMs: Summe der Zeiten richtiger Antworten.
+  let cfg = null, list = [], i = 0, points = 0, right = 0, sumMs = 0, btns = [], open = false, shownAt = 0, playing = false, timer = 0;
+
+  UI.start((p) => {
+    clearTimeout(timer);
+    cfg = LEVELS[p.level];
+    list = generate(p.word, p.level);
+    i = 0; points = 0; right = 0; sumMs = 0; open = false;
+    $("meta").textContent = levelText(p.level);
+    $("score").textContent = "0"; $("right").textContent = "0"; $("gain").textContent = "";
+    $("num").textContent = "0/" + list.length;
+    $("colors").style.gridTemplateColumns = "repeat(" + (cfg.k === 4 ? 2 : 3) + ", 1fr)";
+    btns = COLORS.slice(0, cfg.k).map(([name, v], k) => {
+      const b = el("button"), dot = el("span", "dot");
+      dot.style.background = "var(" + v + ")";
+      b.append(dot, document.createTextNode(name));
+      b.addEventListener("click", () => answer(k));
+      return b;
+    });
+    $("colors").replaceChildren(...btns);
+    // Countdown 3-2-1 im Wortfeld, dann geht es los.
+    const w = $("fword");
+    w.className = "word countdown"; w.style.color = "";
+    let n = 3;
+    w.textContent = n;
+    const tick = () => {
+      if (--n > 0) { w.textContent = n; SFX.play("tick", 0.6); timer = setTimeout(tick, 700); return; }
+      SFX.play("start");
+      w.className = "word"; playing = true; show();
+    };
+    timer = setTimeout(tick, 700);
+  });
+
+  // Wort zeigen und den Zeitbalken ablaufen lassen.
+  function show() {
+    const s = list[i], w = $("fword");
+    w.textContent = COLORS[s.word][0];
+    w.style.color = "var(" + COLORS[s.ink][1] + ")";
+    btns.forEach((b) => (b.className = ""));
+    $("num").textContent = i + 1 + "/" + list.length;
+    const bar = $("bar");
+    bar.style.transition = "none"; bar.style.transform = "scaleX(1)"; void bar.offsetWidth;
+    bar.style.transition = "transform " + cfg.show / 1000 + "s linear"; bar.style.transform = "scaleX(0)";
+    open = true; shownAt = performance.now();
+    timer = setTimeout(() => { if (open) result(-1); }, cfg.show);
+  }
+
+  function answer(k) { if (playing && open) result(k); }
+
+  // Antwort k werten (-1 = zu langsam), kurz Rückmeldung, dann das nächste Wort.
+  function result(k) {
+    open = false;
+    clearTimeout(timer);
+    const s = list[i], ms = Math.min(performance.now() - shownAt, cfg.show), ok = k === s.ink;
+    btns[s.ink].className = "right";
+    if (k >= 0 && !ok) btns[k].className = "wrong";
+    SFX.play(ok ? "good" : "bad", ok ? 0.9 + 0.3 * (1 - ms / cfg.show) : 1);
+    if (ok) {
+      const gain = answerPoints(ms, cfg.show);
+      points += gain; right++; sumMs += ms;
+      $("gain").textContent = "+" + gain; $("gain").className = "gain ok";
+    } else { $("gain").textContent = k < 0 ? "Zu langsam" : "Falsch – die Schrift war " + COLORS[s.ink][0]; $("gain").className = "gain bad"; }
+    $("score").textContent = points; $("right").textContent = right;
+    timer = setTimeout(() => { if (!playing) return; if (++i < list.length) show(); else end(); }, ok ? 300 : 900);
+  }
+
+  document.addEventListener("keydown", (ev) => {
+    if (!playing || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    const n = Number(ev.key);
+    if (n >= 1 && n <= btns.length) { ev.preventDefault(); answer(n - 1); }
+  });
+
+  function end() {
+    playing = false;
+    const p = UI.player, avg = right ? Math.round(sumMs / right) : 0;
+    UI.finish({
+      title: points + " Punkte!",
+      text: right + " von " + list.length + " richtig, im Schnitt nach " + avg + " ms. Deine Ergebniszeile:",
+      fields: [levelText(p.level), points + " Punkte", right + "/" + list.length + " richtig", "Ø " + avg + " ms"],
+      delay: 400,
+    });
+  }
+})();

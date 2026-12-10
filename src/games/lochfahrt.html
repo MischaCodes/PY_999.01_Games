@@ -1,0 +1,239 @@
+@@title Lochfahrt
+@@sub Ein Kugel-Lenkspiel.
+@@genre Geschicklichkeit
+@@css
+  /* Punkte blinken kurz in Warnfarbe, wenn es Punkte gibt (Klasse .up, siehe bump()). */
+  .score.up { color: var(--warn); }
+  .play { outline: none; }
+  /* Spielfeld als Canvas, 400 × 500 Einheiten (4:5). */
+  canvas#cv { display: block; width: min(100%, 440px, calc(60vh * 4 / 5)); aspect-ratio: 4 / 5; margin: 0 auto;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--well); touch-action: none; }
+  .stats { display: flex; justify-content: center; gap: 22px; margin-top: 10px; }
+  .stats .lbl { color: var(--muted); font-size: .8rem; margin: 0; text-align: center; }
+  .stats .val { font: 700 1.2rem/1.2 ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; text-align: center; }
+  .stats .val.low { color: var(--warn); }
+  .pad { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .pad button { padding: 18px 0; font-size: 1.2rem; touch-action: none; user-select: none; -webkit-user-select: none; }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (Tempo und Dichte der Löcher).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in lochfahrt.txt. -->
+{{levels:gemächlich · wenige Löcher|ruhig|flott|schnell · viele Löcher|sehr schnell · dichte Löcher}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (ruhig)}}
+@@rules
+        <li>Deine <b>Kugel</b> rollt eine endlose Bahn hinab. Lenke sie an den <b>Löchern</b> vorbei – sie hat Schwung und rutscht etwas nach.</li>
+        <li>Sammle unterwegs <b>Sterne</b> ein (25 Punkte). Fällt die Kugel in ein Loch, kostet das eine Kugel; du hast drei.</li>
+        <li>1 Punkt je Meter, 50 extra je Abschnitt (100 m); mit jedem Abschnitt wird es etwas schneller.</li>
+        <li>Tastatur: <kbd>←</kbd> <kbd>→</kbd> (oder <kbd>A</kbd> <kbd>D</kbd>). Am Handy: Knöpfe gedrückt halten oder auf dem Spielfeld ziehen.</li>
+        <li>Das Spiel endet, wenn alle Kugeln weg sind oder das Zeitlimit abgelaufen ist. Wer die meisten Punkte hat, gewinnt.</li>
+@@game
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta" id="meta"></div>
+      </div>
+      <!-- tabindex: das Spielfeld kann den Fokus bekommen und empfängt so die Tasten -->
+      <div class="play" id="play" tabindex="0" aria-label="Spielfeld"><canvas id="cv"></canvas></div>
+      <div class="stats">
+        <div><p class="lbl">Kugeln</p><div class="val" id="lives">3</div></div>
+        <div><p class="lbl">Meter</p><div class="val" id="dist">0</div></div>
+        <div id="timeBox"><p class="lbl">Restzeit</p><div class="val" id="time">0:00</div></div>
+      </div>
+      <div class="pad">
+        <button data-hold="left" aria-label="Nach links">← links</button>
+        <button data-hold="right" aria-label="Nach rechts">rechts →</button>
+      </div>
+    </div>
+@@js
+{{include:canvas.js}}
+
+/* ===== Lochfahrt: Logik ===== */
+/* Spielfeld VW × VH Einheiten. Die Kugel bleibt auf der Höhe BALL_Y; die Bahn zieht unter ihr nach oben
+   vorbei (gefahrene Strecke s in Einheiten). Löcher und Sterne haben eine feste Lage auf der Bahn (Strecke y,
+   Querlage x) – sie werden aus dem Codewort und der Reihennummer erzeugt, sind also für alle gleich. */
+const VW = 400, VH = 500, BALL_Y = 130, BALL_R = 11, EDGE = 24, UNITS_PER_M = 10;
+const ACCEL = 1100, FRICTION = 3.2, MAX_VX = 280;      // seitliches Lenken
+const STAR_POINTS = 25, STAGE_M = 100, STAGE_BONUS = 50, SAFE_TIME = 1.5;
+// Spielstärke → Tempo (Einheiten/s), höchstens Löcher je Reihe, Abstand der Reihen.
+const LEVELS = { 1: { speed: 120, holes: 2, gap: 115 }, 2: { speed: 140, holes: 2, gap: 105 }, 3: { speed: 160, holes: 3, gap: 95 },
+                 4: { speed: 180, holes: 3, gap: 88 }, 5: { speed: 200, holes: 4, gap: 80 } };
+
+/* Reihe k der Bahn: 1 … holes Löcher (Radius 16–30) an zufälliger Querlage, aber so, dass irgendwo eine
+   Lücke von mindestens 70 Einheiten bleibt; manchmal ein Stern in der Lücke. Die ersten Reihen bleiben frei. */
+function makeRow(word, level, k) {
+  const cfg = LEVELS[level], rnd = seeded("lochfahrt", word, level, k), y = VH + k * cfg.gap;
+  if (k < 2) return { y, holes: [], star: null };
+  for (;;) {
+    const n = 1 + randInt(rnd, cfg.holes), holes = [];
+    for (let i = 0; i < n; i++) holes.push({ x: EDGE + 20 + rnd() * (VW - 2 * EDGE - 40), r: 16 + rnd() * 14 });
+    // freie Abschnitte quer über die Bahn suchen
+    const spans = holes.map((h) => [h.x - h.r, h.x + h.r]).sort((a, b) => a[0] - b[0]);
+    let x = EDGE, gap = null;
+    for (const [a, b] of spans) { if (a - x >= 70 && !gap) gap = [x, a]; x = Math.max(x, b); }
+    if (!gap && VW - EDGE - x >= 70) gap = [x, VW - EDGE];
+    if (!gap) continue;
+    const star = rnd() < 0.35 ? { x: (gap[0] + gap[1]) / 2, got: false } : null;
+    return { y, holes, star };
+  }
+}
+
+const GAME = scoreGame("lochfahrt", "Abschnitt");
+
+/* ===== Lochfahrt: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  // ball: { x, vx }; s: gefahrene Strecke; rows: Reihen in Sichtweite (nach Nummer); safe: Unverwundbarkeit;
+  // sink: Fallanimation (0 … 1) bzw. -1; targetX: Zielposition beim Ziehen.
+  let word = "", cfg = null, strength = 1, limit = 0, ball = null, s = 0, rows = new Map(), stage = 0, lives = 3, safe = 0, sink = -1, targetX = null;
+  let points = 0, starPts = 0, mode = "ready", freeze = 0, playing = false, timeUp = false, t = 0, scale = 1, timeLeft = null, colors = {};
+
+  const cv = $("cv"), ctx = cv.getContext("2d"), sparkle = sparks();   // Funken (nur Bild)
+  const held = heldKeys($("play"), { ArrowLeft: "left", ArrowRight: "right", a: "left", d: "right", A: "left", D: "right" });
+  holdButtons(".pad button", held);
+  const loop = gameLoop(step);
+
+  function readColors() {
+    colors = cssColors({ ink: "--ink", panel: "--panel", muted: "--muted", line: "--line", cell: "--cell", accent: "--accent", lamp: "--lamp", bad: "--bad", well: "--well" });
+  }
+
+  UI.start((p) => {
+    word = p.word; strength = p.level; limit = p.limit; cfg = LEVELS[strength];
+    ball = { x: VW / 2, vx: 0 }; s = 0; rows = new Map(); stage = 0; lives = 3; safe = 0; sink = -1; points = 0; starPts = 0; t = 0;
+    timeUp = false; mode = "ready"; freeze = 1.2;
+    $("meta").textContent = levelText(strength) + " · " + limitText(limit);
+    $("timeBox").hidden = !limit;
+    timeLeft = limitWatch(limit, $("time"));
+    readColors(); scale = fitCanvas(cv, VW);
+    playing = true;
+    loop.start();
+    $("play").focus();
+  });
+
+  window.addEventListener("resize", () => { if (playing) { scale = fitCanvas(cv, VW); draw(); } });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); if (playing) draw(); });
+
+  // Reihen, die gerade sichtbar sind (bei Bedarf erzeugen, alte vergessen).
+  function visibleRows() {
+    const k0 = Math.max(0, Math.floor((s - VH) / cfg.gap) - 1), k1 = Math.ceil(s / cfg.gap) + 1, out = [];
+    for (let k = k0; k <= k1; k++) { if (!rows.has(k)) rows.set(k, makeRow(word, strength, k)); out.push(rows.get(k)); }
+    for (const k of rows.keys()) if (k < k0) rows.delete(k);
+    return out;
+  }
+  // Bildschirmhöhe eines Punktes der Bahn mit Streckenposition y.
+  const screenY = (y) => y - s;
+
+  function step(dt) {
+    t += dt;
+    if (timeLeft()) { timeUp = true; return end(); }
+    update(dt);
+    if (playing) draw();
+  }
+
+  function update(dt) {
+    sparkle.update(dt);
+    if (mode === "ready") { if ((freeze -= dt) <= 0) mode = "play"; return; }
+    if (sink >= 0) {
+      if ((sink += dt / 0.8) >= 1) { sink = -1; if (!lives) return end(); safe = SAFE_TIME; ball.vx = 0; }
+      return;
+    }
+    // Lenken mit Schwung: Tasten beschleunigen, sonst bremst die Reibung; beim Ziehen zum Finger hin.
+    let u = (held.has("right") ? 1 : 0) - (held.has("left") ? 1 : 0);
+    if (!u && targetX !== null) u = clamp((targetX - ball.x) / 40, -1, 1);
+    ball.vx = clamp((ball.vx + u * ACCEL * dt) * Math.exp(-FRICTION * dt), -MAX_VX, MAX_VX);
+    ball.x += ball.vx * dt;
+    if (ball.x < EDGE + BALL_R) { if (ball.vx < -60) SFX.play("bounce", 0.7); ball.x = EDGE + BALL_R; ball.vx = Math.abs(ball.vx) * 0.4; }
+    if (ball.x > VW - EDGE - BALL_R) { if (ball.vx > 60) SFX.play("bounce", 0.7); ball.x = VW - EDGE - BALL_R; ball.vx = -Math.abs(ball.vx) * 0.4; }
+    const before = Math.floor(s / UNITS_PER_M);
+    s += cfg.speed * (1 + 0.05 * stage) * dt;
+    const m = Math.floor(s / UNITS_PER_M);
+    points += m - before;
+    if (Math.floor(m / STAGE_M) > stage) { stage++; points += STAGE_BONUS; bump($("score")); SFX.play("level"); }
+    safe = Math.max(0, safe - dt);
+    // Sterne und Löcher an der Kugel prüfen (Kugel fällt, wenn ihr Mittelpunkt im Loch liegt).
+    for (const row of visibleRows()) {
+      const dy = screenY(row.y) - BALL_Y;
+      if (row.star && !row.star.got && Math.hypot(row.star.x - ball.x, dy) < BALL_R + 12) {
+        row.star.got = true; points += STAR_POINTS; starPts += STAR_POINTS; bump($("score"));
+        sparkle.burst(row.star.x, BALL_Y + dy, colors.lamp, 16, 110); SFX.play("coin");
+      }
+      if (safe > 0) continue;
+      for (const h of row.holes) if (Math.hypot(h.x - ball.x, dy) < h.r - 3) { lives--; sink = 0; SFX.play("drop", 0.6); SFX.play("bad"); return; }
+    }
+  }
+
+  // Zeichnen: Bahn mit Rändern und Querrillen, Löcher, Sterne, Kugel (beim Fallen schrumpfend), Texte, Zähler.
+  function draw() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    // Holzbahn mit Maserung und erhöhten Rändern
+    const lane = ctx.createLinearGradient(EDGE, 0, VW - EDGE, 0);
+    lane.addColorStop(0, "#c89a64"); lane.addColorStop(0.5, "#e2bb86"); lane.addColorStop(1, "#c89a64");
+    ctx.fillStyle = lane; ctx.fillRect(EDGE, 0, VW - 2 * EDGE, VH);
+    for (const [x0, w] of [[0, EDGE], [VW - EDGE, EDGE]]) {
+      const g = ctx.createLinearGradient(x0, 0, x0 + w, 0);
+      g.addColorStop(0, x0 ? "#6a4424" : "#8a5a32"); g.addColorStop(1, x0 ? "#8a5a32" : "#6a4424");
+      ctx.fillStyle = g; ctx.fillRect(x0, 0, w, VH);
+    }
+    ctx.strokeStyle = "rgba(110,70,30,.22)"; ctx.lineWidth = 1;
+    for (let y = -(s % 40); y < VH; y += 40) { ctx.beginPath(); ctx.moveTo(EDGE, y); ctx.lineTo(VW - EDGE, y); ctx.stroke(); }
+    for (let x = EDGE + 14; x < VW - EDGE; x += 26) {   // Maserung
+      ctx.beginPath(); ctx.moveTo(x, 0);
+      for (let y = 0; y <= VH; y += 20) ctx.lineTo(x + 3 * Math.sin((y + s) / 37 + x), y);
+      ctx.stroke();
+    }
+    for (const row of visibleRows()) {
+      const y = screenY(row.y);
+      for (const h of row.holes) {   // Loch: dunkler Trichter mit hellem Rand
+        const g = ctx.createRadialGradient(h.x, y + h.r * 0.25, h.r * 0.1, h.x, y, h.r);
+        g.addColorStop(0, "#000"); g.addColorStop(0.75, "#2a1a10"); g.addColorStop(1, "#6a4424");
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(h.x, y, h.r, 0, 2 * Math.PI); ctx.fill();
+        ctx.strokeStyle = "rgba(255,230,190,.6)"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(h.x, y, h.r, 0.1 * Math.PI, 0.9 * Math.PI); ctx.stroke();
+      }
+      if (row.star && !row.star.got) {
+        halo(ctx, row.star.x, y, 20, colors.lamp, 0.55);
+        ctx.save(); ctx.translate(row.star.x, y); ctx.rotate(Math.sin(t * 3 + row.y) * 0.3);
+        const g = ctx.createRadialGradient(-2, -3, 1, 0, 0, 11);
+        g.addColorStop(0, "#fff8c8"); g.addColorStop(1, colors.lamp);
+        ctx.fillStyle = g; ctx.strokeStyle = shade(colors.lamp, -0.35); ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? 5 : 11; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.restore();
+      }
+    }
+    sparkle.draw(ctx);
+    if (!(safe > 0 && Math.floor(t * 10) % 2)) {
+      const r = Math.max(0.1, BALL_R * (sink >= 0 ? 1 - sink : 1));
+      ctx.fillStyle = "rgba(60,30,10,.3)";   // Schatten
+      ctx.beginPath(); ctx.ellipse(ball.x + r * 0.25, BALL_Y + r * 0.8, r * 0.9, r * 0.35, 0, 0, 2 * Math.PI); ctx.fill();
+      orb(ctx, ball.x, BALL_Y, r, colors.accent);
+      ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 1.2;   // rollende Linie
+      const a = s / BALL_R;
+      ctx.beginPath(); ctx.ellipse(ball.x, BALL_Y, r * 0.85, Math.abs(Math.cos(a)) * r * 0.85, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (mode === "ready") drawBanner(ctx, "Los geht's", VW / 2, VH * 0.5, 20, colors);
+    if (sink >= 0) drawBanner(ctx, lives ? "Ins Loch gefallen!" : "Spiel vorbei", VW / 2, VH * 0.5, 20, colors);
+    $("score").textContent = points;
+    $("lives").textContent = lives;
+    $("dist").textContent = Math.floor(s / UNITS_PER_M);
+  }
+
+  // Ziehen auf dem Spielfeld: Kugel lenkt in Richtung Finger.
+  cv.addEventListener("pointerdown", (ev) => { if (!playing) return; ev.preventDefault(); $("play").focus(); targetX = pointerAt(cv, ev, VW)[0]; cv.setPointerCapture(ev.pointerId); });
+  cv.addEventListener("pointermove", (ev) => { if (targetX !== null) targetX = pointerAt(cv, ev, VW)[0]; });
+  for (const tp of ["pointerup", "pointercancel"]) cv.addEventListener(tp, () => (targetX = null));
+
+  function end() {
+    if (!playing) return;
+    playing = false;
+    loop.stop();
+    draw();
+    UI.finish({
+      title: (timeUp ? "Zeit abgelaufen – " : "Spiel vorbei – ") + points + " Punkte",
+      text: Math.floor(s / UNITS_PER_M) + " Meter gerollt, " + starPts / STAR_POINTS + " Sterne gesammelt. Deine Ergebniszeile:",
+      fields: [levelText(strength), limitText(limit), points + " Punkte", "Abschnitt " + (stage + 1)],
+      delay: 800,
+    });
+  }
+})();

@@ -1,0 +1,191 @@
+@@title Quiz
+@@sub Ein Wissensquiz.
+@@genre Wissen
+@@css
+  /* Frage, darunter die Antwortknöpfe (ab 480 px Breite zweispaltig).
+     .right/.wrong färben nach dem Antworten; .gain zeigt die gewonnenen Punkte. */
+  .q { font-size: 1.15rem; font-weight: 600; margin: 4px 0 14px; min-height: 2.6em; }
+  .answers { display: grid; grid-template-columns: 1fr; gap: 8px; }
+  @media (min-width: 480px) { .answers { grid-template-columns: 1fr 1fr; } }
+  .answers button { text-align: left; font-weight: 500; padding: 12px 14px; touch-action: manipulation; }
+  .answers button.right { background: var(--ok); border-color: var(--ok); color: var(--panel); opacity: 1; }
+  .answers button.wrong { background: var(--bad); border-color: var(--bad); color: var(--panel); opacity: 1; }
+  .gain { text-align: center; font-weight: 700; min-height: 1.5em; margin: 10px 0 0; }
+  .sol td:last-child { text-align: right; }
+  /* Aufwertung: Antwortknöpfe als Karten, richtig leuchtet, falsch wackelt */
+  .answers button { box-shadow: inset 0 -3px 0 rgba(0, 0, 0, .06), 0 2px 6px rgba(0, 0, 0, .06); }
+  .answers button.right { background: linear-gradient(135deg, var(--ok), color-mix(in srgb, var(--ok) 70%, var(--accent-2))); border-color: transparent;
+    box-shadow: 0 0 18px color-mix(in srgb, var(--ok) 45%, transparent); animation: uPop .35s; }
+  .answers button.wrong { background: linear-gradient(135deg, var(--bad), color-mix(in srgb, var(--bad) 70%, #000)); border-color: transparent; animation: uFlashBad .45s; }
+  .gain.ok { animation: uPop .35s; }
+  .q { font-size: 1.25rem; }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Platzhalter, 3. Satz, ab 4. Anzahl Fragen.
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in quiz.txt. -->
+{{limit:3}}
+{{set:Fragen|5|quiz_eigene.txt}}
+{{example:Kaf5fe0e010|Zeitlimit 5 Minuten, 10 Standard-Fragen (die 0 an 2. Stelle ist nur Platzhalter)}}
+@@rules
+        <li>Zu jeder Frage gibt es mehrere Antworten, genau eine ist richtig. Tippe sie an – oder drücke <kbd>1</kbd> bis <kbd>5</kbd>.</li>
+        <li>Richtig: 50 Punkte plus bis zu 50 für Schnelligkeit (wer innerhalb von 20 Sekunden antwortet). Falsch: 0.</li>
+        <li>Alle mit gleichem Codewort bekommen dieselben Fragen. Am Ende siehst du die richtigen Antworten.</li>
+        <li>Wer die meisten Punkte hat, gewinnt; bei Gleichstand die kürzere Zeit.</li>
+@@game
+    <!-- Kopf mit Uhr, Fragennummer und Punkten; darunter Frage, Antworten (per JS) und Punktanzeige. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Frage <b id="num">1</b> · Punkte <b id="pts">0</b></div>
+      </div>
+      <p class="q" id="question"></p>
+      <div class="answers" id="answers"></div>
+      <p class="gain" id="gain"></p>
+    </div>
+@@js
+{{include:wordsource.js}}
+
+/* ===== Quiz: Logik ===== */
+// Fragen je Runde ohne Anzahl im Codewort; FAST_MS: bis zu dieser Antwortzeit gibt es Zeitbonus.
+const DEFAULT_COUNT = 5, FAST_MS = 20000;
+
+// Quizdateien: „Frage | richtig | falsch | …“; liefert [[Frage, richtig, [falsch, …]], …].
+function parseQuizText(text) {
+  const out = [];
+  for (const line of text.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"))) {
+    const [q, right, ...wrong] = line.split("|").map((x) => x.trim());
+    if (q && right && wrong.length) out.push([q, right, wrong.filter(Boolean)]);
+  }
+  return out;
+}
+
+// Fragensätze aus src/data/ (beim Bauen eingebettet).
+const STD_QUIZ = parseQuizText({{text:quiz.txt}}), OWN_QUIZ = parseQuizText({{text:quiz_eigene.txt}});
+
+// Satz und Anzahl aus dem Codewort (siehe wordSource); liefert { tag, list, count } oder einen Fehlertext.
+function quizSource(word) {
+  const s = wordSource(word, STD_QUIZ.length, OWN_QUIZ.length, DEFAULT_COUNT, "Fragen", "quiz_eigene.txt");
+  if (typeof s === "string") return s;
+  return { tag: s.own ? contentTag(OWN_QUIZ) : "Standard", list: s.own ? OWN_QUIZ : STD_QUIZ, count: s.count };
+}
+
+// Fragen und Antwortreihenfolge sind für alle mit gleichem Codewort gleich.
+function generate(word, src) {
+  const rnd = seeded("quiz", word, src.tag);
+  return shuffle(src.list.slice(), rnd).slice(0, src.count)
+    .map(([q, right, wrong]) => ({ q, right, answers: shuffle([right, ...wrong], rnd) }));
+}
+
+// Punkte für eine richtige Antwort: 50 sicher, dazu bis zu 50 Zeitbonus (sofort 100, nach 20 s nur noch 50).
+function answerPoints(ms) { return 50 + Math.round(50 * Math.max(0, 1 - ms / FAST_MS)); }
+
+/* Beschreibung für common.js. Ergebniszeile: <n> Fragen <Satz> | Limit | n Punkte | x/y richtig | Zeit.
+   Rangliste: mehr Punkte zuerst, dann kürzere Zeit. */
+const GAME = {
+  id: "quiz",
+  parse(f) {
+    if (f.length !== 5) return null;
+    const set = /^(\d+) Fragen (Standard|Datei [0-9A-Z]{4})$/.exec(f[0]), limit = parseLimit(f[1]);
+    const points = parseCount(f[2], "Punkte"), ok = parseRatio(f[3], "richtig"), tenths = parseTenths(f[4]);
+    return set && limit !== null && points !== null && ok && tenths !== null
+      ? { count: Number(set[1]), set: set[2], limit, points, right: ok[0], total: ok[1], tenths } : null;
+  },
+  group: (r) => r.count + " Fragen " + r.set + " · " + limitText(r.limit),
+  compare: (a, b) => (b.points - a.points) || (a.tenths - b.tenths),
+  columns: ["Punkte", "Richtig", "Zeit"],
+  cells: (r) => [String(r.points), r.right + "/" + r.total, fmtTenths(r.tenths)],
+};
+
+/* ===== Quiz: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // qs: Fragen der Runde; idx: aktuelle Frage; picks: gewählte Antworten (für die Auswertung);
+  // shownAt: Zeitpunkt, zu dem die Frage erschien; busy: Pause nach dem Antworten.
+  let qs = [], idx = 0, picks = [], points = 0, right = 0, tag = "", shownAt = 0, clk = null, playing = false, busy = false;
+
+  // Start: Satz aus dem Codewort, Fragen ziehen, erste Frage zeigen, Uhr starten.
+  UI.start((p) => {
+    const src = quizSource(p.word);
+    if (typeof src === "string") return src;
+    tag = src.count + " Fragen " + src.tag;
+    qs = generate(p.word, src);
+    idx = 0; picks = []; points = 0; right = 0;
+    $("pts").textContent = "0";
+    $("meta").textContent = tag + " · " + limitText(p.limit);
+    playing = true;
+    showQ();
+    clk = UI.clock($("clock"), p.limit, () => end());
+  });
+
+  // Aktuelle Frage mit ihren Antwortknöpfen anzeigen und die Antwortzeit starten.
+  function showQ() {
+    const q = qs[idx];
+    busy = false;
+    $("num").textContent = idx + 1 + "/" + qs.length;
+    $("question").textContent = q.q;
+    $("gain").textContent = "";
+    $("answers").replaceChildren(...q.answers.map((a, i) => {
+      const b = el("button", "", a);
+      b.addEventListener("click", () => pick(i));
+      return b;
+    }));
+    shownAt = performance.now();
+  }
+
+  // Antwort i wählen: richtige Antwort grün zeigen, Punkte gutschreiben, nach kurzer Pause weiter.
+  function pick(i) {
+    if (!playing || busy) return;
+    busy = true;
+    const q = qs[idx], ok = q.answers[i] === q.right, btns = [...$("answers").children];
+    picks.push(q.answers[i]);
+    btns.forEach((b, j) => { b.disabled = true; if (q.answers[j] === q.right) b.className = "right"; });
+    SFX.play(ok ? "good" : "bad");
+    if (ok) {
+      const gain = answerPoints(performance.now() - shownAt);
+      points += gain; right++;
+      $("pts").textContent = points;
+      $("gain").textContent = "+" + gain;
+      $("gain").className = "gain ok";
+    } else {
+      btns[i].className = "wrong";
+      $("gain").textContent = "Leider falsch";
+      $("gain").className = "gain bad";
+    }
+    setTimeout(() => {
+      if (!playing) return;
+      if (++idx < qs.length) showQ(); else end();
+    }, ok ? 900 : 1600);
+  }
+
+  // Tastatur: Ziffern 1–4 wählen die entsprechende Antwort.
+  document.addEventListener("keydown", (ev) => {
+    if (!playing || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    const n = Number(ev.key);
+    if (n >= 1 && n <= qs[idx].answers.length) { ev.preventDefault(); pick(n - 1); }
+  });
+
+  // Spielende (alle Fragen beantwortet oder Zeit abgelaufen): Auswertungstabelle zeigen.
+  function end() {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player;
+    const tbl = el("table", "sol"), head = el("tr");
+    for (const h of ["Frage", "Richtig", "Deine Antwort"]) head.appendChild(el("th", "", h));
+    tbl.appendChild(el("thead")).appendChild(head);
+    const body = tbl.appendChild(el("tbody"));
+    qs.forEach((q, i) => {
+      const tr = el("tr"), mine = i < picks.length ? picks[i] : "–";
+      tr.appendChild(el("td", "", q.q));
+      tr.appendChild(el("td", "", q.right));
+      tr.appendChild(el("td", mine === q.right ? "ok" : "bad", mine));
+      body.appendChild(tr);
+    });
+    UI.finish({
+      title: points + " Punkte!",
+      ok: idx >= qs.length,
+      text: (idx < qs.length ? "Zeit abgelaufen. " : "") + right + " von " + qs.length + " richtig. Deine Ergebniszeile:",
+      fields: [tag, limitText(p.limit), points + " Punkte", right + "/" + qs.length + " richtig", fmtTenths(t)],
+      extra: tbl,
+      delay: 200,
+    });
+  }
+})();

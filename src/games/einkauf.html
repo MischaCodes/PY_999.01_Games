@@ -1,0 +1,204 @@
+@@title Einkaufsliste
+@@sub Ein Merkspiel mit Wörtern.
+@@genre Gedächtnis
+@@css
+  /* Beim Einprägen: die Liste als Zettel (.list), darüber ein ablaufender Balken.
+     Beim Abfragen: ein Wort (.probe) und zwei Knöpfe; .right/.wrong färben nach der Antwort. */
+  .list { columns: 2; column-gap: 24px; list-style: none; margin: 0 auto; padding: 12px 18px; max-width: 420px;
+    background: var(--cell); border: 1px solid var(--line); border-radius: 10px; font-size: 1.1rem; }
+  .list li { padding: 3px 0; break-inside: avoid; }
+  .list li::before { content: "☐ "; color: var(--muted); }
+  .bar { height: 6px; border-radius: 3px; background: var(--accent); margin: 0 auto 12px; width: 100%; transform-origin: left; }
+  .probe { text-align: center; font-size: 1.6rem; font-weight: 700; margin: 18px 0; min-height: 1.5em; }
+  .ask { text-align: center; color: var(--muted); margin: 0; }
+  .yesno { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .yesno button { padding: 18px 0; font-size: 1.1rem; touch-action: manipulation; }
+  .yesno button.right { background: var(--ok); border-color: var(--ok); color: var(--panel); opacity: 1; }
+  .yesno button.wrong { background: var(--bad); border-color: var(--bad); color: var(--panel); opacity: 1; }
+  .gain { text-align: center; font-weight: 700; min-height: 1.5em; margin: 10px 0 0; }
+  /* Aufwertung: Einkaufszettel auf Papier, Antwortknöpfe deutlich */
+  .list { background: repeating-linear-gradient(180deg, transparent 0 27px, color-mix(in srgb, var(--accent) 18%, transparent) 27px 28px),
+    linear-gradient(180deg, #fffdf4, #f6efd8); color: #3a3020; border-color: #e0d4a8; box-shadow: 0 6px 18px rgba(0, 0, 0, .12); transform: rotate(-.6deg);
+    font-family: "Segoe Print", "Comic Sans MS", cursive, system-ui; }
+  .list li::before { color: #a09060; }
+  .probe { background: linear-gradient(100deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .yesno button.right { background: linear-gradient(135deg, var(--ok), color-mix(in srgb, var(--ok) 70%, var(--accent-2))); box-shadow: 0 0 16px color-mix(in srgb, var(--ok) 45%, transparent); }
+  .yesno button.wrong { background: linear-gradient(135deg, var(--bad), color-mix(in srgb, var(--bad) 70%, #000)); animation: uFlashBad .45s; }
+  .bar { background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+@@setup
+<!-- Ziffern im Codewort: 1. Platzhalter (kein Zeitlimit), 2. Spielstärke (Länge der Liste, Zeit zum Einprägen).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in einkauf.txt. -->
+{{levels:5 Dinge · 8 s|7 Dinge · 10 s|9 Dinge · 12 s|11 Dinge · 13 s|13 Dinge · 14 s}}
+{{example:Kaf0fe2e|Stärke 2 (7 Dinge · 10 s) (die 0 vorne ist nur Platzhalter)}}
+@@rules
+        <li>Für ein paar Sekunden siehst du eine <b>Einkaufsliste</b>. Präg sie dir ein.</li>
+        <li>Danach kommen nacheinander Wörter. Stand das Wort auf der Liste? Antworte mit „Stand drauf“ oder „Neu“ – Tastatur <kbd>←</kbd> / <kbd>→</kbd> oder <kbd>J</kbd> / <kbd>N</kbd>.</li>
+        <li>Die neuen Wörter sind gemein ähnlich: oft aus derselben Abteilung im Laden.</li>
+        <li>Drei Listen. Je richtige Antwort 10 Punkte plus bis zu 5 für Schnelligkeit, falsch 0. Wer die meisten Punkte hat, gewinnt; bei Gleichstand zählen mehr richtige Antworten.</li>
+@@game
+    <!-- Kopf mit Punkten und Listennummer; darunter entweder die Liste (Einprägen) oder Wort und Knöpfe (Abfragen). -->
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta"><span id="meta"></span><br>Liste <b id="num">1</b> · richtig <b id="right">0</b></div>
+      </div>
+      <div id="learn">
+        <div class="bar" id="bar"></div>
+        <ul class="list" id="list"></ul>
+      </div>
+      <div id="quiz" hidden>
+        <p class="ask">Stand das auf der Liste? (<span id="pos"></span>)</p>
+        <p class="probe" id="probe"></p>
+        <div class="yesno"><button id="yesBtn">✓ Stand drauf</button><button id="noBtn">✗ Neu</button></div>
+        <p class="gain" id="gain"></p>
+      </div>
+    </div>
+@@js
+/* ===== Einkaufsliste: Logik ===== */
+// Waren nach Abteilung; die neuen Wörter beim Abfragen kommen bevorzugt aus den Abteilungen der Liste.
+const AISLES = {
+  "Obst": ["Äpfel", "Birnen", "Bananen", "Kirschen", "Trauben", "Zitronen", "Orangen", "Pflaumen", "Erdbeeren", "Kiwis", "Melone", "Mango"],
+  "Gemüse": ["Tomaten", "Gurke", "Karotten", "Zwiebeln", "Kartoffeln", "Paprika", "Salat", "Brokkoli", "Lauch", "Spinat", "Knoblauch", "Zucchini"],
+  "Milch": ["Milch", "Butter", "Joghurt", "Quark", "Sahne", "Käse", "Eier", "Frischkäse", "Kefir", "Schmand", "Mozzarella", "Buttermilch"],
+  "Backwaren": ["Brot", "Brötchen", "Brezeln", "Toast", "Croissants", "Knäckebrot", "Kuchen", "Zwieback", "Laugenstange", "Baguette"],
+  "Vorrat": ["Nudeln", "Reis", "Mehl", "Zucker", "Salz", "Linsen", "Haferflocken", "Honig", "Marmelade", "Senf", "Ketchup", "Essig", "Öl", "Kaffee", "Tee"],
+  "Getränke": ["Wasser", "Apfelsaft", "Orangensaft", "Limonade", "Cola", "Eistee", "Kakao", "Saftschorle"],
+  "Fleisch und Fisch": ["Würstchen", "Hackfleisch", "Schinken", "Salami", "Hähnchen", "Lachs", "Thunfisch", "Fischstäbchen", "Speck", "Leberwurst"],
+  "Süßes": ["Schokolade", "Gummibärchen", "Kekse", "Chips", "Salzstangen", "Müsliriegel", "Bonbons", "Eis", "Popcorn", "Nüsse"],
+  "Drogerie": ["Zahnpasta", "Seife", "Shampoo", "Duschgel", "Taschentücher", "Klopapier", "Spülmittel", "Waschmittel", "Zahnbürste", "Sonnencreme"],
+};
+// Spielstärke → Länge der Liste und Sekunden zum Einprägen.
+const LEVELS = { 1: { n: 5, show: 8 }, 2: { n: 7, show: 10 }, 3: { n: 9, show: 12 }, 4: { n: 11, show: 13 }, 5: { n: 13, show: 14 } };
+const ROUNDS = 3, HIT_POINTS = 10, FAST_BONUS = 5, FAST_MS = 2500;
+
+/* Drei Listen aus dem Codewort. Je Liste n Waren aus drei bis vier Abteilungen; abgefragt werden alle Waren
+   der Liste und ebenso viele neue, zwei Drittel davon aus denselben Abteilungen, alles gemischt.
+   Keine Ware kommt in zwei Listen vor. Gleiches Codewort → gleiche Listen und Fragen. */
+function generate(word, level) {
+  const { n } = LEVELS[level], rnd = seeded("einkauf", word, level), used = new Set();
+  const fresh = (list) => shuffle(list.filter((x) => !used.has(x)), rnd);
+  return Array.from({ length: ROUNDS }, () => {
+    // Abteilungen dazunehmen, bis genug unbenutzte Waren für die Liste und die ähnlichen neuen Wörter da sind.
+    const order = shuffle(Object.keys(AISLES), rnd), aisles = order.splice(0, n <= 7 ? 3 : 4);
+    while (order.length && fresh(aisles.flatMap((a) => AISLES[a])).length < n + Math.round((n * 2) / 3)) aisles.push(order.shift());
+    const near = fresh(aisles.flatMap((a) => AISLES[a])), list = near.splice(0, n);
+    list.forEach((x) => used.add(x));
+    // Neue Wörter: zwei Drittel aus denselben Abteilungen (soweit vorhanden), der Rest aus allen übrigen.
+    const news = near.slice(0, Math.round((n * 2) / 3));
+    news.push(...fresh(Object.values(AISLES).flat()).filter((x) => !news.includes(x) && !list.includes(x)).slice(0, n - news.length));
+    news.forEach((x) => used.add(x));
+    const probes = shuffle([...list.map((w) => [w, true]), ...news.map((w) => [w, false])], rnd);
+    return { list, probes };
+  });
+}
+
+const GAME = {
+  id: "einkauf",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 3) return null;
+    const level = parseLevel(f[0]), points = parseCount(f[1], "Punkte"), ok = parseRatio(f[2], "richtig");
+    return level && points !== null && ok ? { level, points, right: ok[0], total: ok[1] } : null;
+  },
+  group: (r) => levelText(r.level),
+  compare: (a, b) => (b.points - a.points) || (b.right - a.right),
+  columns: ["Punkte", "Richtig"],
+  cells: (r) => [String(r.points), r.right + "/" + r.total],
+};
+
+/* ===== Einkaufsliste: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // rounds: Listen mit Fragen; idx: aktuelle Liste; q: aktuelle Frage; phase: „show“, „ask“ oder „wait“;
+  // answers: je Liste die Antworten [Wort, stand drauf, richtig beantwortet] für die Auswertung.
+  let cfg = null, rounds = [], idx = 0, q = 0, points = 0, right = 0, total = 0, phase = "wait", askedAt = 0, answers = [], playing = false, timers = [];
+
+  UI.start((p) => {
+    timers.forEach(clearTimeout); timers = [];
+    cfg = LEVELS[p.level];
+    rounds = generate(p.word, p.level);
+    idx = 0; points = 0; right = 0; total = 0; answers = [];
+    $("score").textContent = "0"; $("right").textContent = "0";
+    $("meta").textContent = levelText(p.level);
+    playing = true;
+    showList();
+  });
+
+  // Liste zeigen; der Balken läuft in der Einprägezeit ab, dann beginnen die Fragen.
+  function showList() {
+    const R = rounds[idx];
+    phase = "show"; q = 0; answers.push([]);
+    $("num").textContent = idx + 1 + "/" + ROUNDS;
+    $("learn").hidden = false; $("quiz").hidden = true;
+    $("list").replaceChildren(...R.list.map((w) => el("li", "", w)));
+    const bar = $("bar");
+    bar.style.transition = "none"; bar.style.transform = "scaleX(1)"; void bar.offsetWidth;
+    bar.style.transition = "transform " + cfg.show + "s linear"; bar.style.transform = "scaleX(0)";
+    timers.push(setTimeout(() => { if (!playing) return; $("learn").hidden = true; $("quiz").hidden = false; askNext(); }, cfg.show * 1000));
+  }
+
+  function askNext() {
+    const R = rounds[idx];
+    phase = "ask";
+    $("pos").textContent = q + 1 + "/" + R.probes.length;
+    $("probe").textContent = R.probes[q][0];
+    $("gain").textContent = "";
+    for (const b of [$("yesBtn"), $("noBtn")]) { b.className = ""; b.disabled = false; }
+    askedAt = performance.now();
+  }
+
+  // Antwort: yes = „stand drauf“. Richtig → Punkte plus Schnelligkeitsbonus.
+  function answer(yes) {
+    if (!playing || phase !== "ask") return;
+    const [w, onList] = rounds[idx].probes[q], ok = yes === onList;
+    phase = "wait"; total++;
+    answers[idx].push([w, onList, ok]);
+    const mine = yes ? $("yesBtn") : $("noBtn");
+    for (const b of [$("yesBtn"), $("noBtn")]) b.disabled = true;
+    mine.className = ok ? "right" : "wrong";
+    SFX.play(ok ? "good" : "bad");
+    if (ok) {
+      const gain = HIT_POINTS + Math.round(FAST_BONUS * Math.max(0, 1 - (performance.now() - askedAt) / FAST_MS));
+      points += gain; right++;
+      $("score").textContent = points; $("right").textContent = right;
+      $("gain").textContent = "+" + gain; $("gain").className = "gain ok";
+    } else { $("gain").textContent = onList ? "Stand drauf!" : "War nicht auf der Liste."; $("gain").className = "gain bad"; }
+    timers.push(setTimeout(() => {
+      if (!playing) return;
+      if (++q < rounds[idx].probes.length) askNext();
+      else if (++idx < ROUNDS) showList();
+      else end();
+    }, ok ? 450 : 1100));
+  }
+
+  $("yesBtn").addEventListener("click", () => answer(true));
+  $("noBtn").addEventListener("click", () => answer(false));
+  document.addEventListener("keydown", (ev) => {
+    if (!playing || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    const k = ev.key.toLowerCase(), yes = k === "arrowleft" || k === "j" ? true : k === "arrowright" || k === "n" ? false : null;
+    if (yes !== null) { ev.preventDefault(); answer(yes); }
+  });
+
+  // Spielende: je Liste die Liste selbst und die falsch beantworteten Wörter.
+  function end() {
+    playing = false;
+    const p = UI.player, tbl = el("table", "sol"), head = el("tr");
+    for (const h of ["Liste", "Stand drauf", "Falsch beantwortet"]) head.appendChild(el("th", "", h));
+    tbl.appendChild(el("thead")).appendChild(head);
+    const body = tbl.appendChild(el("tbody"));
+    rounds.forEach((R, i) => {
+      const tr = body.appendChild(el("tr"));
+      tr.appendChild(el("td", "num", String(i + 1)));
+      tr.appendChild(el("td", "", R.list.join(", ")));
+      const wrong = answers[i].filter((a) => !a[2]).map((a) => a[0] + (a[1] ? " (stand drauf)" : " (neu)"));
+      tr.appendChild(el("td", wrong.length ? "bad" : "ok", wrong.join(", ") || "keine"));
+    });
+    UI.finish({
+      title: points + " Punkte!",
+      text: right + " von " + total + " Antworten richtig. Deine Ergebniszeile:",
+      fields: [levelText(p.level), points + " Punkte", right + "/" + total + " richtig"],
+      extra: UI.solution("Die Listen", "", tbl),
+      delay: 400,
+    });
+  }
+})();

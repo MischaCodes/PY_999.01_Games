@@ -1,0 +1,89 @@
+Spiele nach Genre
+=================
+
+Logik – Rätsel, die man durch Nachdenken und Ausprobieren löst
+  Brückenbau (Hashiwokakero)                   Logik/bruecken.html  (Ein Insel-Rätsel.)
+  Fadenlauf (Zip)                              Logik/fadenlauf.html  (Ein Pfad-Rätsel.)
+  Farbfluten (Flood-It)                        Logik/farbfluten.html  (Ein Flut-Rätsel.)
+  Kachelweg                                    Logik/kachelweg.html  (Ein Dreh-Rätsel.)
+  Lichterfeld (Lights Out)                     Logik/lichter.html  (Ein Schalt-Rätsel.)
+  Lichtstrahl (Laser Maze)                     Logik/lichtstrahl.html  (Ein Spiegel-Rätsel.)
+  Neunerfeld (Sudoku)                          Logik/neunerfeld.html  (Ein Zahlen-Rätsel.)
+  Rohrleitung (Net)                            Logik/rohrnetz.html  (Ein Dreh-Rätsel mit Rohren.)
+  Schiebepuzzle (15-Puzzle)                    Logik/schiebe.html  (Ein Schiebe-Rätsel.)
+  Waagschale                                   Logik/waage.html  (Ein Verteil-Rätsel mit Gewichten.)
+  Zahlenmauer                                  Logik/zahlenmauer.html  (Ein Rechen-Rätsel.)
+  Ziffernsumme (Kakuro)                        Logik/ziffernsumme.html  (Ein Summen-Rätsel.)
+
+Wort – Buchstaben und Begriffe
+  Begriffe raten (Galgenmännchen)              Wort/begriffe.html  (Ein Ratespiel.)
+  Buchstabensalat (Text Twist)                 Wort/buchstabensalat.html  (Ein Wörterbau-Spiel.)
+  Lückentext                                   Wort/lueckentext.html  (Ein Sprichwort-Rätsel.)
+  Silbenbau                                    Wort/silbenbau.html  (Ein Wortbau-Spiel mit Silben.)
+  Wortleiter (Word Ladder)                     Wort/wortleiter.html  (Ein Wörter-Umbau-Rätsel.)
+  Wortsuche (Suchsel)                          Wort/wortsuche.html  (Ein Buchstabenrätsel.)
+
+Wissen – Allgemeinwissen und Schätzen
+  Größer/Kleiner (Higher or Lower)             Wissen/vergleich.html  (Ein Vergleichsquiz.)
+  Kartenschätzer                               Wissen/karte.html  (Ein Erdkunde-Spiel.)
+  Quiz                                         Wissen/quiz.html  (Ein Wissensquiz.)
+  Reihenfolge                                  Wissen/reihenfolge.html  (Ein Sortierquiz.)
+  Schätzrunde                                  Wissen/schaetzen.html  (Ein Schätzspiel.)
+  Zeitstrahl (Timeline)                        Wissen/zeitstrahl.html  (Ein Geschichts-Sortierspiel.)
+
+Gedächtnis – Merken, wo was liegt
+  Blitzbild                                    Gedaechtnis/blitzbild.html  (Ein Merkspiel mit Symbolen.)
+  Einkaufsliste                                Gedaechtnis/einkauf.html  (Ein Merkspiel mit Wörtern.)
+  Paarsuche (Memory)                           Gedaechtnis/paarsuche.html  (Ein Gedächtnisspiel.)
+  Tonfolge (Senso)                             Gedaechtnis/tonfolge.html  (Ein Merkspiel mit Farben und Tönen.)
+  Wegweiser                                    Gedaechtnis/wegweiser.html  (Ein Merkspiel mit Wegen.)
+
+Reaktion – Schnell und richtig reagieren
+  Ampel                                        Reaktion/ampel.html  (Ein Reaktionsspiel mit Fallen.)
+  Farbwort (Stroop-Test)                       Reaktion/farbwort.html  (Ein Reaktionsspiel mit Farben.)
+  Reaktionsfänger                              Reaktion/reaktion.html  (Ein Reaktionsspiel.)
+  Sortierband                                  Reaktion/sortierband.html  (Ein Sortierspiel.)
+
+Geschicklichkeit – Steuern, ausweichen, den Überblick behalten
+  Glühwürmchen (Pac-Man)                       Geschicklichkeit/gluehwuermchen.html  (Ein Labyrinth-Jagdspiel.)
+  Lichtschlange (Snake)                        Geschicklichkeit/lichtschlange.html  (Ein Schlangen-Jagdspiel.)
+  Lochfahrt                                    Geschicklichkeit/lochfahrt.html  (Ein Kugel-Lenkspiel.)
+  Murmelbahn (Labyrinth)                       Geschicklichkeit/murmelbahn.html  (Ein Kipp-Labyrinth mit Kugel.)
+  Nebellabyrinth                               Geschicklichkeit/nebellabyrinth.html  (Ein Irrgarten-Spiel im Nebel.)
+  Pendelgreifer                                Geschicklichkeit/greifer.html  (Ein Wurfspiel mit Kisten.)
+  Schuttabbau (Tetris)                         Geschicklichkeit/stapel.html  (Ein Fallblock-Spiel.)
+  Seilakt                                      Geschicklichkeit/seilakt.html  (Ein Balancierspiel.)
+  Stapelturm (Stack)                           Geschicklichkeit/stapelturm.html  (Ein Turmbau-Spiel.)
+
+Weltraum – Im All: schießen, ausweichen, Wellen überstehen
+  Andockmanöver                                Weltraum/andocken.html  (Ein Weltraum-Steuerspiel.)
+  Asteroidenbergbau (Gold Miner)               Weltraum/bergbau.html  (Ein Weltraum-Fangspiel mit Seilwinde.)
+  Kometenfeld (Asteroids)                      Weltraum/kometen.html  (Ein Weltraum-Flugspiel.)
+  Kristallbrecher (Breakout)                   Weltraum/kristallbrecher.html  (Ein Weltraum-Abprallspiel.)
+  Meteorschauer (Missile Command)              Weltraum/meteore.html  (Ein Weltraum-Verteidigungsspiel.)
+  Orbitschleuder                               Weltraum/orbit.html  (Ein Weltraum-Zielspiel mit Schwerkraft.)
+  Schwarmabwehr (Space Invaders / Galaga)      Weltraum/schwarm.html  (Ein Weltraum-Abwehrspiel.)
+  Schwerkraftlandung (Lunar Lander)            Weltraum/landung.html  (Ein Weltraum-Landespiel.)
+  Sternenjäger                                 Weltraum/sternenjaeger.html  (Ein Weltraum-Flugspiel mit Gegnerwellen.)
+  Wurmlochflug                                 Weltraum/wurmloch.html  (Ein Weltraum-Tunnelflug.)
+
+Dauerbetrieb
+  Aufruf mit „?dauer“, z. B. Wissen/quiz.html?dauer – nach dem Ergebnis führt der Knopf
+  „Nächstes Spiel“ zurück zur Startseite (Name geleert, Codewort bleibt).
+  Ohne „?dauer“ endet das Spiel wie gewohnt mit dem Ergebnis.
+  In uebersicht.html führt dahin der Link „… · Dauer“ unten in jeder Kachel.
+
+Aufruf aus dem Terminal (im Projektordner P999.01_Games)
+  Windows und Linux mit Python (unter Linux python3 statt py):
+    py start.py                Übersicht
+    py start.py quiz           ein Spiel
+    py start.py quiz --dauer   Dauerbetrieb
+    py start.py --liste        alle Spiele
+  Linux mit Bash, Übersicht mit Firefox öffnen:
+    firefox "file://$PWD/uebersicht.html"
+  Ein Spiel:
+    firefox "file://$PWD/Wissen/quiz.html"
+  Dauerbetrieb:
+    firefox "file://$PWD/Wissen/quiz.html?dauer"
+  (google-chrome stürzt unter Ubuntu 26.04/GNOME 50 beim Start ab – fehlende GNOME-Einstellung
+  „antialiasing“ –, unabhängig vom Spiel; darum hier Firefox.)

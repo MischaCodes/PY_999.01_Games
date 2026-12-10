@@ -1,0 +1,29 @@
+# Vergleichsreihen für Größer/Kleiner (vergleich.html) und Reihenfolge (reihenfolge.html) – eingebauter Standardsatz.
+#
+# Eine Zeile je Reihe:  Frage | Sortierung | Einheit | Ding = Zahl; Ding = Zahl; …
+#   Frage:      wird bei Größer/Kleiner gestellt; die richtige Antwort ist immer das Ding mit der GRÖSSEREN Zahl.
+#   Sortierung: Anweisung für Reihenfolge, oben steht immer das Ding mit der größten Zahl.
+#   Einheit:    wird hinter die Zahl geschrieben (darf leer bleiben); „Jahr“ zeigt die Zahl als Jahreszahl.
+#   Zahlen:     Komma für Nachkommastellen, Tausenderpunkte erlaubt; je Ding höchstens 40 Zeichen; mindestens 3 Dinge.
+#   Dinge mit gleicher Zahl werden nie miteinander verglichen.
+# Zeilen mit # am Anfang und Leerzeilen werden übergangen.
+# Gespielt über das Codewort: 3. Ziffer 0 = Reihen von hier (siehe <spiel>.txt im Ordner des Genres).
+# Nach Änderungen neu bauen:  python3 build.py vergleich reihenfolge
+
+Welcher Berg ist höher? | vom höchsten zum niedrigsten Berg | m | Mount Everest = 8.849; Kilimandscharo = 5.895; Mont Blanc = 4.806; Matterhorn = 4.478; Großglockner = 3.798; Zugspitze = 2.962; Feldberg (Schwarzwald) = 1.493; Brocken = 1.141
+Welcher Fluss ist länger? | vom längsten zum kürzesten Fluss | km | Nil = 6.650; Amazonas = 6.400; Jangtse = 6.300; Mississippi = 3.730; Donau = 2.850; Rhein = 1.233; Elbe = 1.094; Weser = 452
+Welcher Planet hat den größeren Durchmesser? | vom größten zum kleinsten Planeten | km | Jupiter = 139.820; Saturn = 116.460; Uranus = 50.724; Neptun = 49.244; Erde = 12.742; Venus = 12.104; Mars = 6.779; Merkur = 4.879
+Welcher Planet ist weiter von der Sonne entfernt? | vom fernsten zum sonnennächsten Planeten | Mio. km | Neptun = 4.495; Uranus = 2.871; Saturn = 1.434; Jupiter = 778; Mars = 228; Erde = 150; Venus = 108; Merkur = 58
+Welches Land ist flächenmäßig größer? | vom größten zum kleinsten Land | km² | Russland = 17.098.000; Kanada = 9.985.000; China = 9.597.000; Brasilien = 8.516.000; Australien = 7.692.000; Indien = 3.287.000; Frankreich = 544.000; Deutschland = 357.600; Italien = 302.000; Österreich = 83.900; Schweiz = 41.300
+Welches Bundesland ist flächenmäßig größer? | vom größten zum kleinsten Bundesland | km² | Bayern = 70.542; Niedersachsen = 47.710; Baden-Württemberg = 35.748; Nordrhein-Westfalen = 34.112; Brandenburg = 29.654; Hessen = 21.116; Sachsen = 18.450; Saarland = 2.571; Hamburg = 755; Bremen = 420
+Welche Stadt hat mehr Einwohner? | von der größten zur kleinsten Stadt | Mio. Einwohner | Berlin = 3,7; Hamburg = 1,9; München = 1,5; Köln = 1,08; Frankfurt am Main = 0,77; Stuttgart = 0,63; Dresden = 0,57
+Welches Bauwerk ist höher? | vom höchsten zum niedrigsten Bauwerk | m | Burj Khalifa = 828; Berliner Fernsehturm = 368; Eiffelturm = 330; Kölner Dom = 157; Ulmer Münster = 162; Freiheitsstatue (mit Sockel) = 93; Big Ben (Elizabeth Tower) = 96; Schiefer Turm von Pisa = 56
+Welches Tier wird schwerer? | vom schwersten zum leichtesten Tier | kg | Blauwal = 150.000; Afrikanischer Elefant = 6.000; Flusspferd = 1.500; Giraffe = 1.200; Eisbär = 500; Löwe = 190; Strauß = 120; Rothirsch = 150; Wolf = 40
+Welches Tier wird älter? | vom ältesten zum jüngsten (typisches Höchstalter) | Jahre | Grönlandwal = 200; Riesenschildkröte = 150; Mensch = 120; Elefant = 70; Pferd = 30; Katze = 20; Hund = 15; Kaninchen = 10; Maus = 2
+Welches Tier ist schneller? | vom schnellsten zum langsamsten Tier | km/h | Wanderfalke (im Sturzflug) = 320; Gepard = 110; Gabelbock = 88; Rennpferd = 70; Windhund = 65; Mensch (Sprint) = 44; Elefant = 40; Hauskatze = 48; Schildkröte = 1
+Welcher See ist größer? | vom größten zum kleinsten See | km² | Kaspisches Meer = 371.000; Oberer See = 82.100; Victoriasee = 68.900; Baikalsee = 31.500; Ladogasee = 17.700; Genfersee = 580; Bodensee = 536; Gardasee = 370; Chiemsee = 80
+Wo leben mehr Menschen? | vom bevölkerungsreichsten zum bevölkerungsärmsten Land | Mio. | Indien = 1.430; China = 1.410; USA = 335; Brasilien = 216; Russland = 144; Deutschland = 84; Frankreich = 68; Italien = 59; Österreich = 9,1; Schweiz = 8,8
+Was ist später erfunden worden? | von der jüngsten zur ältesten Erfindung | Jahr | Smartphone (iPhone) = 2007; World Wide Web = 1989; Glühbirne (Edison) = 1879; Fernsehen = 1926; Automobil (Benz) = 1886; Telefon = 1876; Dampflokomotive = 1804; Buchdruck mit beweglichen Lettern = 1450
+Was hat mehr Kalorien (je 100 g)? | vom kalorienreichsten zum kalorienärmsten Lebensmittel | kcal | Olivenöl = 884; Butter = 741; Walnüsse = 654; Schokolade (Vollmilch) = 535; Käse (Gouda) = 356; Brot (Weizen) = 250; Banane = 89; Apfel = 52; Gurke = 15
+Wovon gibt es mehr? | von der größten zur kleinsten Anzahl | Stück | Tage im Schaltjahr = 366; Knochen im Erwachsenenskelett = 206; Tasten am Klavier = 88; Karten im Rommé-Spiel = 110; Felder auf dem Schachbrett = 64; Zähne beim Erwachsenen = 32; Beine einer Spinne = 8; Beine eines Insekts = 6
+Was dauert länger? | von der längsten zur kürzesten Dauer | Tage | Umlauf des Mars um die Sonne = 687; Schwangerschaft beim Elefanten = 660; Erdjahr = 365; Schwangerschaft beim Menschen = 280; Umlauf der Venus um die Sonne = 225; Umlauf des Merkurs um die Sonne = 88; Mondmonat = 29,5; Woche = 7

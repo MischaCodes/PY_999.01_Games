@@ -1,0 +1,174 @@
+@@title Schiebepuzzle
+@@sub Ein Schiebe-Rätsel.
+@@known 15-Puzzle
+@@genre Logik
+@@css
+  /* Spielfeld: quadratisch, die Kacheln liegen absolut darin (left/top in %) und gleiten
+     beim Verschieben weich an ihren neuen Platz. Farbe der Kachel = ihr Zielplatz
+     (Farbverlauf über das Feld), so sieht man auch ohne Zahlen, wo sie hingehört. */
+  .board { position: relative; width: min(100%, 420px); aspect-ratio: 1; margin: 0 auto; border-radius: 10px;
+    background: var(--well); border: 1px solid var(--line); touch-action: manipulation; user-select: none; -webkit-user-select: none; outline: none; }
+  .tile { position: absolute; padding: 0; border: none; border-radius: 8px; color: #fff; font: 700 clamp(.9rem, 4.5vw, 1.5rem)/1 ui-monospace, Consolas, monospace;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, .45); transition: left .12s ease-out, top .12s ease-out; box-shadow: inset 0 -3px 0 rgba(0, 0, 0, .18); }
+  .tile.home { outline: 2px solid rgba(255, 255, 255, .7); outline-offset: -5px; }
+  .board.solved .tile { outline: none; }
+  .board.mini { width: min(100%, 220px); }
+  /* Aufwertung: Kacheln mit Glanz und Schatten */
+  .board { background: linear-gradient(160deg, var(--well), color-mix(in srgb, var(--accent) 12%, var(--well))); box-shadow: inset 0 2px 8px rgba(0, 0, 0, .15); }
+  .tile { box-shadow: inset 0 2px 0 rgba(255, 255, 255, .3), inset 0 -3px 0 rgba(0, 0, 0, .2), 0 2px 5px rgba(0, 0, 0, .2);
+    background-image: linear-gradient(160deg, rgba(255, 255, 255, .18), rgba(0, 0, 0, .1)); }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 5 Min), 2. Spielstärke (Feldgröße).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in schiebe.txt. -->
+{{levels:3×3 Kacheln|4×4 Kacheln|5×5 Kacheln|6×6 Kacheln|7×7 Kacheln}}
+{{limit:5}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (4×4 Kacheln)}}
+@@rules
+        <li>Die Kacheln sind durcheinander, ein Platz ist frei. Schiebe sie, bis die Zahlen der Reihe nach stehen:
+          oben links 1, unten rechts bleibt frei. Die Farben helfen: Gleiche Farbtöne gehören in dieselbe Gegend.</li>
+        <li>Tippe eine Kachel in derselben Reihe oder Spalte wie der freie Platz an – sie und alle dazwischen rücken nach.</li>
+        <li>Tastatur: Pfeiltasten schieben eine Kachel in die Lücke. Eine Kachel am richtigen Platz bekommt einen hellen Rahmen.</li>
+        <li>Wer am schnellsten fertig ist, gewinnt; bei Gleichstand zählen weniger Züge (jede gerückte Kachel ist ein Zug).</li>
+@@game
+    <!-- Kopf mit Uhr und Zügen; darunter das Spielfeld (Kacheln per JS erzeugt). -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Züge: <b id="moves">0</b></div>
+      </div>
+      <div class="board" id="board" tabindex="0" aria-label="Spielfeld"></div>
+    </div>
+@@js
+/* ===== Schiebepuzzle: Logik ===== */
+/* Das Feld ist eine Liste von n×n Einträgen, zeilenweise: Zahl 1 … n²−1 oder 0 für den freien Platz.
+   Gelöst ist 1, 2, 3 … mit der 0 am Ende. */
+const LEVELS = { 1: 3, 2: 4, 3: 5, 4: 6, 5: 7 };
+
+function solvedBoard(n) { return Array.from({ length: n * n }, (_, i) => (i + 1) % (n * n)); }
+function isSolved(b) { return b.every((v, i) => v === (i + 1) % b.length); }
+
+// Mischen durch viele zufällige, erlaubte Züge ab der Lösung – so ist das Rätsel sicher lösbar.
+// (Ein zufällig gewürfeltes Feld wäre in der Hälfte der Fälle unlösbar.)
+function generate(word, level) {
+  const n = LEVELS[level], rnd = seeded("schiebe", word, level), b = solvedBoard(n);
+  let gap = n * n - 1, prev = -1;
+  for (let k = 0; k < n * n * 40 || isSolved(b); k++) {
+    const r = Math.floor(gap / n), c = gap % n;
+    const opts = [[r - 1, c], [r + 1, c], [r, c - 1], [r, c + 1]]
+      .filter(([rr, cc]) => rr >= 0 && rr < n && cc >= 0 && cc < n).map(([rr, cc]) => rr * n + cc).filter((i) => i !== prev);
+    const i = opts[randInt(rnd, opts.length)];
+    b[gap] = b[i]; b[i] = 0; prev = gap; gap = i;      // nicht sofort zurückschieben (prev)
+  }
+  return { n, board: b };
+}
+
+const GAME = {
+  id: "schiebe",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 4) return null;
+    const level = parseLevel(f[0]), limit = parseLimit(f[1]), s = parseSolved(f[2]), moves = parseCount(f[3], "Züge");
+    return level && limit !== null && s && moves !== null ? { level, limit, ...s, moves } : null;
+  },
+  group: (r) => levelText(r.level) + " · " + limitText(r.limit),
+  compare: (a, b) => (b.solved - a.solved) || (a.tenths - b.tenths) || (a.moves - b.moves),
+  columns: ["Zeit", "Züge"],
+  cells: (r) => [r.solved ? fmtTenths(r.tenths) : "nicht gelöst", String(r.moves)],
+};
+
+/* ===== Schiebepuzzle: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // board: aktuelles Feld; tiles: Kachel-Element je Zahl; moves: gerückte Kacheln.
+  let n = 3, board = [], tiles = new Map(), clk = null, moves = 0, playing = false;
+
+  // Farbe der Kachel v nach ihrem Zielplatz: Farbton wandert über die Spalten, Helligkeit über die Zeilen.
+  function tileColor(v, size) {
+    const r = Math.floor((v - 1) / size), c = (v - 1) % size;
+    return "hsl(" + Math.round(200 + (140 * c) / Math.max(1, size - 1)) + " 55% " + Math.round(38 + (16 * r) / Math.max(1, size - 1)) + "%)";
+  }
+
+  // Kacheln in ein Feld-Element legen; mit onTap anklickbar (Spiel), sonst nur Anzeige (Lösung).
+  function fill(box, b, size, onTap) {
+    const map = new Map(), pct = 100 / size;
+    box.replaceChildren();
+    for (const v of b) {
+      if (!v) continue;
+      const t = el(onTap ? "button" : "div", "tile", String(v));
+      Object.assign(t.style, { width: "calc(" + pct + "% - 6px)", height: "calc(" + pct + "% - 6px)", background: tileColor(v, size) });
+      if (onTap) t.addEventListener("click", () => onTap(v));
+      box.appendChild(t);
+      map.set(v, t);
+    }
+    place(map, b, size);
+    return map;
+  }
+
+  // Kacheln an ihre Plätze setzen; .home = am richtigen Platz.
+  function place(map, b, size) {
+    const pct = 100 / size;
+    b.forEach((v, i) => {
+      if (!v) return;
+      const t = map.get(v);
+      t.style.left = "calc(" + (i % size) * pct + "% + 3px)";
+      t.style.top = "calc(" + Math.floor(i / size) * pct + "% + 3px)";
+      t.classList.toggle("home", v === i + 1);
+    });
+  }
+
+  // Start: Feld erzeugen, Kacheln legen, Uhr starten.
+  UI.start((p) => {
+    const g = generate(p.word, p.level);
+    n = g.n; board = g.board.slice(); moves = 0;
+    $("moves").textContent = "0";
+    $("meta").textContent = levelText(p.level) + " · " + limitText(p.limit);
+    $("board").classList.remove("solved");
+    tiles = fill($("board"), board, n, tapValue);
+    playing = true;
+    clk = UI.clock($("clock"), p.limit, () => end(false));
+    $("board").focus();
+  });
+
+  // Kachel an Platz i antippen: liegt sie in Reihe oder Spalte der Lücke, rücken sie und alle
+  // Kacheln zwischen ihr und der Lücke um einen Platz in Richtung Lücke.
+  function tap(i) {
+    if (!playing) return;
+    const gap = board.indexOf(0), gr = Math.floor(gap / n), gc = gap % n, r = Math.floor(i / n), c = i % n;
+    if (i === gap || (r !== gr && c !== gc)) return;
+    const stepIdx = r === gr ? Math.sign(c - gc) : Math.sign(r - gr) * n;
+    for (let k = gap; k !== i; k += stepIdx) { board[k] = board[k + stepIdx]; board[k + stepIdx] = 0; moves++; }
+    $("moves").textContent = moves;
+    SFX.play("tap", 0.8 + 0.4 * Math.random());
+    place(tiles, board, n);
+    if (isSolved(board)) end(true);
+  }
+  function tapValue(v) { tap(board.indexOf(v)); }
+
+  // Pfeiltasten: die Kachel auf der Gegenseite der Pfeilrichtung rutscht in die Lücke
+  // (→ schiebt die Kachel links neben der Lücke nach rechts).
+  $("board").addEventListener("keydown", (ev) => {
+    const d = { ArrowRight: [0, -1], ArrowLeft: [0, 1], ArrowDown: [-1, 0], ArrowUp: [1, 0] }[ev.key];
+    if (!d || !playing) return;
+    ev.preventDefault();
+    const gap = board.indexOf(0), r = Math.floor(gap / n) + d[0], c = (gap % n) + d[1];
+    if (r >= 0 && r < n && c >= 0 && c < n) tap(r * n + c);
+  });
+
+  // Spielende: bei Zeitablauf das Zielbild zeigen.
+  function end(solved) {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player;
+    if (solved) $("board").classList.add("solved");
+    const goal = el("div", "board mini solved");
+    fill(goal, solvedBoard(n), n, null);
+    UI.finish({
+      title: solved ? "Geordnet in " + fmtTenths(t) + "!" : "Zeit abgelaufen",
+      ok: solved,
+      text: (solved ? "Mit " + moves + " Zügen. " : "Leider nicht rechtzeitig geordnet. ") + "Deine Ergebniszeile:",
+      fields: [levelText(p.level), limitText(p.limit), solvedText(solved, t), moves + " Züge"],
+      extra: solved ? null : UI.solution("Ziel", "So hätten die Kacheln am Ende liegen sollen.", goal),
+      delay: solved ? 1000 : 400,
+    });
+  }
+})();

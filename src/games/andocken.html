@@ -1,0 +1,296 @@
+@@title Andockmanöver
+@@sub Ein Weltraum-Steuerspiel.
+@@genre Weltraum
+@@css
+  /* Punkte blinken kurz in Warnfarbe, wenn es Punkte gibt (Klasse .up, siehe bump()). */
+  .score.up { color: var(--warn); }
+  .play { outline: none; }
+  /* Spielfeld als Canvas, 400 × 500 Einheiten (4:5). */
+  canvas#cv { display: block; width: min(100%, 440px, calc(60vh * 4 / 5)); aspect-ratio: 4 / 5; margin: 0 auto;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--well); touch-action: none; }
+  .stats { display: flex; justify-content: center; gap: 18px; margin-top: 10px; }
+  .stats .lbl { color: var(--muted); font-size: .8rem; margin: 0; text-align: center; }
+  .stats .val { font: 700 1.2rem/1.2 ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; text-align: center; }
+  .stats .val.low { color: var(--warn); }
+  .stats .val.good { color: var(--ok); }
+  /* Steuerkreuz fürs Handy: ↑ oben, ← ↓ → darunter */
+  .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px auto 0; max-width: 300px; }
+  .pad button { padding: 14px 0; font-size: 1.2rem; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .pad button.up { grid-column: 2; } .pad button.up + button { grid-column: 1; }   /* ← ↓ → in die zweite Reihe */
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (erlaubtes Tempo, Spielraum, Bewegung der Station, Trümmer).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in andocken.txt. -->
+{{levels:großzügig · Station steht|etwas enger|Station treibt|eng · Trümmer|sehr eng · Station treibt schneller · Trümmer}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (etwas enger)}}
+@@rules
+        <li>Steuere deine <b>Kapsel</b> mit den Steuerdüsen zum <b>Andockstutzen</b> der Raumstation (gelb markiert). Im All gibt es keine Reibung: Was einmal fliegt, fliegt weiter – zum Bremsen gegenschubsen.</li>
+        <li>Andocken klappt nur <b>langsam</b> und <b>gerade</b> von vorn. Die Anzeige „Tempo“ wird grün, wenn du langsam genug bist. Zu schnell, schräg oder gegen die Station: Bruch – das kostet eine Kapsel; du hast drei.</li>
+        <li>Je Anflug gibt es Treibstoff. Ist er leer und du dockst nicht innerhalb von 6 Sekunden an, ist die Kapsel verloren.</li>
+        <li>Andocken bringt 100 Punkte, dazu bis zu 100 für übrigen Treibstoff und bis zu 50 für einen mittigen Anflug. Mit jedem Anflug wird es kniffliger.</li>
+        <li>Tastatur: Pfeiltasten (oder <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>). Am Handy: Steuerkreuz gedrückt halten oder auf dem Spielfeld in die Schubrichtung ziehen.</li>
+@@game
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta" id="meta"></div>
+      </div>
+      <!-- tabindex: das Spielfeld kann den Fokus bekommen und empfängt so die Tasten -->
+      <div class="play" id="play" tabindex="0" aria-label="Spielfeld"><canvas id="cv"></canvas></div>
+      <div class="stats">
+        <div><p class="lbl">Kapseln</p><div class="val" id="lives">3</div></div>
+        <div><p class="lbl">Treibstoff</p><div class="val" id="fuel">100</div></div>
+        <div><p class="lbl">Tempo</p><div class="val" id="speed">0</div></div>
+        <div id="timeBox"><p class="lbl">Restzeit</p><div class="val" id="time">0:00</div></div>
+      </div>
+      <div class="pad">
+        <button class="up" data-hold="up" aria-label="Schub nach oben">↑</button>
+        <button data-hold="left" aria-label="Schub nach links">←</button>
+        <button data-hold="down" aria-label="Schub nach unten">↓</button>
+        <button data-hold="right" aria-label="Schub nach rechts">→</button>
+      </div>
+    </div>
+@@js
+{{include:canvas.js}}
+
+/* ===== Andockmanöver: Logik ===== */
+/* Spielfeld VW × VH Einheiten. Die Station ist ein Rechteck; der Stutzen sitzt mitten auf einer Seite (unten, links
+   oder rechts) und zeigt nach außen (Richtung n). Andocken: Kapsel berührt die Stationsseite am Stutzen, seitlich
+   höchstens tol daneben, mit höchstens vmax Tempo hinein und wenig Tempo quer. */
+const VW = 400, VH = 500, SHIP = 9, THRUST = 70, BURN = 14, EMPTY_WAIT = 6;
+const DOCK_POINTS = 100, FUEL_POINTS = 100, AIM_POINTS = 50;
+// Spielstärke → erlaubtes Tempo, Spielraum seitlich, Treiben der Station (Einheiten), Trümmer.
+const LEVELS = { 1: { vmax: 34, tol: 16, drift: 0, rocks: 0 }, 2: { vmax: 28, tol: 13, drift: 0, rocks: 0 }, 3: { vmax: 26, tol: 12, drift: 40, rocks: 0 },
+                 4: { vmax: 24, tol: 10, drift: 50, rocks: 2 }, 5: { vmax: 22, tol: 9, drift: 70, rocks: 3 } };
+
+/* Anflug k aus dem Codewort: Lage und Größe der Station, Seite des Stutzens, Startpunkt und Anfangsdrift der Kapsel,
+   Trümmer (Kreise, die waagrecht treiben). Mit jedem Anflug treibt die Station etwas schneller und es gibt mehr Trümmer. */
+function makeApproach(word, level, k) {
+  const cfg = LEVELS[level], rnd = seeded("andocken", word, level, k);
+  const side = ["down", "left", "right"][k === 0 ? 0 : randInt(rnd, 3)];
+  const w = 120 + rnd() * 50, h = 50 + rnd() * 20;
+  const cx = side === "left" ? 280 + rnd() * 30 : side === "right" ? 120 - rnd() * 30 : 120 + rnd() * 160, cy = 90 + rnd() * 60;
+  const start = side === "left" ? [40 + rnd() * 60, 380 + rnd() * 60] : side === "right" ? [300 + rnd() * 60, 380 + rnd() * 60] : [60 + rnd() * 280, 420 + rnd() * 40];
+  const rocks = Array.from({ length: cfg.rocks + (cfg.rocks ? Math.min(2, Math.floor(k / 2)) : 0) }, () =>
+    ({ x: rnd() * VW, y: 220 + rnd() * 140, r: 9 + rnd() * 9, vx: (rnd() < 0.5 ? -1 : 1) * (12 + rnd() * 18) }));
+  // Treiben nie so weit, dass die Station (samt Mast) den Rand verlässt.
+  const drift = Math.min(cfg.drift * (1 + 0.15 * k), cx - w / 2 - 10, VW - 10 - cx - w / 2);
+  return { side, w, h, cx, cy, start, v0: [(rnd() - 0.5) * 14, -4 - rnd() * 8], drift: Math.max(0, drift), driftT: 7 + rnd() * 3, rocks,
+           fuel: Math.max(60, 100 - 4 * k) };
+}
+
+// Mitte des Stutzens und Richtung n (nach außen) für eine Station, die gerade um dx verschoben ist.
+function port(A, dx) {
+  const x = A.cx + dx;
+  return A.side === "down" ? { x, y: A.cy + A.h / 2, n: [0, 1] } : A.side === "left" ? { x: x - A.w / 2, y: A.cy, n: [-1, 0] } : { x: x + A.w / 2, y: A.cy, n: [1, 0] };
+}
+
+const GAME = scoreGame("andocken", "Anflug");
+
+/* ===== Andockmanöver: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  // A: aktueller Anflug; k: seine Nummer; ship: { x, y, vx, vy }; fuel: Treibstoff; empty: Sekunden ohne Treibstoff;
+  // dx: Verschiebung der Station; flames: Düsen, die gerade feuern; mode: „ready“, „fly“, „docked“ oder „crash“.
+  let word = "", strength = 1, limit = 0, cfg = null, A = null, k = 0, ship = null, fuel = 0, empty = 0, dx = 0, at = 0, flames = [], drag = null;
+  let lives = 3, points = 0, mode = "ready", freeze = 0, banner = "", playing = false, timeUp = false, t = 0, scale = 1, timeLeft = null, colors = {}, stars = [];
+
+  const cv = $("cv"), ctx = cv.getContext("2d"), sparkle = sparks();   // Funken (nur Bild)
+  const held = heldKeys($("play"), { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down",
+    a: "left", d: "right", w: "up", s: "down", A: "left", D: "right", W: "up", S: "down" });
+  holdButtons(".pad button", held);
+  const loop = gameLoop(step);
+
+  function readColors() {
+    colors = cssColors({ ink: "--ink", panel: "--panel", muted: "--muted", line: "--line", cell: "--cell", accent: "--accent", lamp: "--lamp", ok: "--ok", bad: "--bad", warn: "--warn" });
+  }
+
+  UI.start((p) => {
+    word = p.word; strength = p.level; limit = p.limit; cfg = LEVELS[strength];
+    k = 0; lives = 3; points = 0; t = 0; timeUp = false;
+    stars = makeStars(seeded("andocken", word, "sterne"), 60, VW, VH);
+    $("meta").textContent = levelText(strength) + " · " + limitText(limit);
+    $("timeBox").hidden = !limit;
+    timeLeft = limitWatch(limit, $("time"));
+    readColors(); scale = fitCanvas(cv, VW);
+    newApproach();
+    playing = true;
+    loop.start();
+    $("play").focus();
+  });
+
+  window.addEventListener("resize", () => { if (playing) { scale = fitCanvas(cv, VW); draw(); } });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); if (playing) draw(); });
+
+  function newApproach() {
+    A = makeApproach(word, strength, k);
+    ship = { x: A.start[0], y: A.start[1], vx: A.v0[0], vy: A.v0[1] };
+    fuel = A.fuel; empty = 0; at = 0; dx = 0;
+    mode = "ready"; freeze = 1.2; banner = "Anflug " + (k + 1);
+  }
+
+  function step(dt) {
+    t += dt;
+    if (timeLeft()) { timeUp = true; return end(); }
+    update(dt);
+    if (playing) draw();
+  }
+
+  // Kapsel verloren (Bruch oder Treibstoff leer); nach kurzer Pause nächster Anflug oder Spielende.
+  function lose(text) {
+    lives--; mode = "crash"; freeze = 1.6; banner = lives ? text : "Spiel vorbei";
+    sparkle.burst(ship.x, ship.y, colors.warn, 26, 150, 0.9);
+    SFX.play("boom");
+  }
+
+  function update(dt) {
+    sparkle.update(dt);
+    if (mode !== "fly") {
+      if ((freeze -= dt) > 0) return;
+      if (mode === "ready") { mode = "fly"; banner = ""; return; }
+      if (mode === "crash" && !lives) return end();
+      if (mode === "docked") k++;
+      return newApproach();
+    }
+    at += dt;
+    dx = A.drift * Math.sin((2 * Math.PI * at) / A.driftT);
+    // Schub aus Tasten/Knöpfen; beim Ziehen in Richtung Finger (vom Schiff aus gesehen).
+    let ux = (held.has("right") ? 1 : 0) - (held.has("left") ? 1 : 0), uy = (held.has("down") ? 1 : 0) - (held.has("up") ? 1 : 0);
+    if (!ux && !uy && drag) {
+      const ex = drag[0] - ship.x, ey = drag[1] - ship.y, d = Math.hypot(ex, ey);
+      if (d > 20) { ux = Math.abs(ex) > d * 0.38 ? Math.sign(ex) : 0; uy = Math.abs(ey) > d * 0.38 ? Math.sign(ey) : 0; }
+    }
+    flames = [];
+    if (fuel > 0 && (ux || uy)) {
+      ship.vx += ux * THRUST * dt; ship.vy += uy * THRUST * dt;
+      fuel = Math.max(0, fuel - BURN * dt * (Math.abs(ux) + Math.abs(uy)));
+      if (ux) flames.push([-ux, 0]);
+      if (uy) flames.push([0, -uy]);
+      for (const [fx, fy] of flames) sparkle.emit(ship.x + fx * SHIP, ship.y + fy * SHIP, fx * 90 + ship.vx, fy * 90 + ship.vy, colors.warn, 0.3, 1.6);
+    }
+    if (fuel <= 0 && (empty += dt) > EMPTY_WAIT) return lose("Treibstoff leer!");
+    ship.x += ship.vx * dt; ship.y += ship.vy * dt;
+    // Rand: Kapsel prallt weich ab
+    if (ship.x < SHIP || ship.x > VW - SHIP) { ship.x = clamp(ship.x, SHIP, VW - SHIP); ship.vx *= -0.5; }
+    if (ship.y < SHIP || ship.y > VH - SHIP) { ship.y = clamp(ship.y, SHIP, VH - SHIP); ship.vy *= -0.5; }
+    for (const r of A.rocks) {
+      r.x += r.vx * dt;
+      if (r.x < -r.r) r.x += VW + 2 * r.r; if (r.x > VW + r.r) r.x -= VW + 2 * r.r;
+      if (Math.hypot(r.x - ship.x, r.y - ship.y) < r.r + SHIP - 2) return lose("Trümmer gerammt!");
+    }
+    // Berührung der Station: am Stutzen und passend = angedockt, sonst Bruch.
+    const sx = A.cx + dx, l = sx - A.w / 2 - SHIP, r = sx + A.w / 2 + SHIP, top = A.cy - A.h / 2 - SHIP, bot = A.cy + A.h / 2 + SHIP;
+    if (ship.x > l && ship.x < r && ship.y > top && ship.y < bot) {
+      const P = port(A, dx), [nx, ny] = P.n, off = Math.abs(nx ? ship.y - P.y : ship.x - P.x);
+      // Tempo relativ zur Station (sie treibt waagrecht)
+      const svx = ((2 * Math.PI * A.drift) / A.driftT) * Math.cos((2 * Math.PI * at) / A.driftT);
+      const rvx = ship.vx - svx, rvy = ship.vy, vin = -(rvx * nx + rvy * ny), vside = Math.abs(rvx * ny - rvy * nx);
+      const face = nx ? (nx < 0 ? ship.x <= l + 4 : ship.x >= r - 4) : ship.y >= bot - 4;
+      if (face && off <= cfg.tol && vin <= cfg.vmax && vside <= cfg.vmax * 0.6) {
+        const gain = DOCK_POINTS + Math.round((FUEL_POINTS * fuel) / A.fuel) + Math.round(AIM_POINTS * (1 - off / cfg.tol));
+        points += gain; bump($("score"));
+        mode = "docked"; freeze = 1.6; banner = "Angedockt! +" + gain;
+        sparkle.burst(P.x, P.y, colors.ok, 22, 110);
+        SFX.play("level");
+        ship.x = P.x + nx * SHIP; ship.y = P.y + ny * SHIP; ship.vx = 0; ship.vy = 0;
+      } else lose(face && off <= cfg.tol ? "Zu schnell – Bruch!" : "Gegen die Station – Bruch!");
+    }
+  }
+
+  // aktuelles Tempo relativ zur Station (für die Anzeige)
+  function relSpeed() {
+    const svx = mode === "fly" ? ((2 * Math.PI * A.drift) / A.driftT) * Math.cos((2 * Math.PI * at) / A.driftT) : 0;
+    return Math.hypot(ship.vx - svx, ship.vy);
+  }
+
+  // Zeichnen: Sterne, Anflugschneise, Station mit Stutzen, Trümmer, Kapsel mit Düsenflammen, Anzeigen.
+  function draw() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    drawStars(ctx, stars, colors.ink, t, 0, VH);
+    const P = port(A, dx), [nx, ny] = P.n, tx = -ny, ty = nx, sx = A.cx + dx;
+    // Schneise: leuchtende gestrichelte Linien im erlaubten Abstand vor dem Stutzen
+    ctx.strokeStyle = colors.lamp; ctx.globalAlpha = 0.6; ctx.lineWidth = 1.2; ctx.setLineDash([5, 6]); ctx.lineDashOffset = -t * 20;
+    glow(ctx, colors.lamp, 6);
+    for (const s of [-1, 1]) {
+      ctx.beginPath(); ctx.moveTo(P.x + tx * s * cfg.tol, P.y + ty * s * cfg.tol); ctx.lineTo(P.x + tx * s * cfg.tol + nx * 140, P.y + ty * s * cfg.tol + ny * 140); ctx.stroke();
+    }
+    glow(ctx);
+    ctx.setLineDash([]); ctx.lineDashOffset = 0; ctx.globalAlpha = 1;
+    // Station: Mast mit Sonnensegeln nach oben (nur Zierde), Rumpf mit Fenstern, Stutzen in der Breite des Spielraums
+    const top = A.cy - A.h / 2;
+    gradRect(ctx, sx - 3, top - 34, 6, 34, "#8a90c0");
+    for (const px of [sx - 62, sx + 8]) {
+      const g = ctx.createLinearGradient(px, top - 40, px + 54, top - 22);
+      g.addColorStop(0, "#2a4fb0"); g.addColorStop(0.5, "#5f8cff"); g.addColorStop(1, "#1d3580");
+      ctx.fillStyle = g; ctx.fillRect(px, top - 40, 54, 18);
+      ctx.strokeStyle = "rgba(200,220,255,.45)"; ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      for (let gx = 9; gx < 54; gx += 9) { ctx.moveTo(px + gx, top - 40); ctx.lineTo(px + gx, top - 22); }
+      ctx.moveTo(px, top - 31); ctx.lineTo(px + 54, top - 31); ctx.stroke();
+    }
+    const hull = ctx.createLinearGradient(0, top, 0, top + A.h);
+    hull.addColorStop(0, "#e8ebff"); hull.addColorStop(0.5, "#9aa1cf"); hull.addColorStop(1, "#4b5085");
+    glow(ctx, colors.accent, 14);
+    ctx.fillStyle = hull; ctx.strokeStyle = "#c8ccff"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(sx - A.w / 2, top, A.w, A.h, 8); ctx.fill(); ctx.stroke();
+    glow(ctx);
+    ctx.fillStyle = shade(colors.lamp, 0.3, 0.85);
+    for (let wx = sx - A.w / 2 + 10; wx < sx + A.w / 2 - 6; wx += 12) { ctx.beginPath(); ctx.arc(wx, A.cy, 2.2, 0, 2 * Math.PI); ctx.fill(); }
+    const blink = 0.55 + 0.45 * Math.sin(t * 6);
+    glow(ctx, colors.ok, 12); ctx.fillStyle = shade(colors.ok, 0.2, blink);
+    if (ny) ctx.fillRect(P.x - cfg.tol, P.y - 3, 2 * cfg.tol, 6); else ctx.fillRect(P.x - 3, P.y - cfg.tol, 6, 2 * cfg.tol);
+    glow(ctx);
+    for (const r of A.rocks) {
+      polygon(ctx, r.x, r.y, r.r, 7, r.x / 40);
+      const g = ctx.createRadialGradient(r.x - r.r * 0.4, r.y - r.r * 0.4, 1, r.x, r.y, r.r);
+      g.addColorStop(0, "#b8b0a8"); g.addColorStop(1, "#4a4038");
+      ctx.fillStyle = g; ctx.fill();
+      ctx.strokeStyle = "rgba(255,200,150,.35)"; ctx.lineWidth = 1; ctx.stroke();
+    }
+    sparkle.draw(ctx);
+    // Kapsel: Quadrat mit abgerundeten Ecken und Metallglanz, Flammen gegen die Schubrichtung
+    if (!(mode === "crash" && Math.floor(t * 8) % 2)) {
+      for (const [fx, fy] of flames) {
+        halo(ctx, ship.x + fx * (SHIP + 8), ship.y + fy * (SHIP + 8), 10, colors.warn, 0.9);
+        ctx.fillStyle = colors.lamp;
+        ctx.beginPath();
+        ctx.moveTo(ship.x + fx * SHIP + fy * 4, ship.y + fy * SHIP + fx * 4);
+        ctx.lineTo(ship.x + fx * (SHIP + 10 + Math.random() * 4), ship.y + fy * (SHIP + 10 + Math.random() * 4));
+        ctx.lineTo(ship.x + fx * SHIP - fy * 4, ship.y + fy * SHIP - fx * 4);
+        ctx.fill();
+      }
+      const base = mode === "crash" ? colors.bad : colors.accent;
+      glow(ctx, base, 10);
+      gradRect(ctx, ship.x - SHIP, ship.y - SHIP, 2 * SHIP, 2 * SHIP, base, 4);
+      glow(ctx);
+      ctx.strokeStyle = shade(base, 0.5); ctx.lineWidth = 1.2; ctx.stroke();
+      orb(ctx, ship.x, ship.y, 3.4, "#9fe8ff");
+    }
+    if (banner) drawBanner(ctx, banner, VW / 2, VH * 0.62, 20, colors);
+    const v = relSpeed(), fs = $("fuel"), sp = $("speed");
+    $("score").textContent = points;
+    $("lives").textContent = lives;
+    fs.textContent = Math.ceil(fuel); fs.classList.toggle("low", fuel < 20);
+    sp.textContent = Math.round(v); sp.classList.toggle("good", v <= cfg.vmax); sp.classList.toggle("low", v > cfg.vmax);
+  }
+
+  // Ziehen auf dem Spielfeld: Schub in Richtung Finger.
+  cv.addEventListener("pointerdown", (ev) => { if (!playing) return; ev.preventDefault(); $("play").focus(); drag = pointerAt(cv, ev, VW); cv.setPointerCapture(ev.pointerId); });
+  cv.addEventListener("pointermove", (ev) => { if (drag) drag = pointerAt(cv, ev, VW); });
+  for (const tp of ["pointerup", "pointercancel"]) cv.addEventListener(tp, () => (drag = null));
+
+  function end() {
+    if (!playing) return;
+    playing = false;
+    loop.stop();
+    draw();
+    UI.finish({
+      title: (timeUp ? "Zeit abgelaufen – " : "Spiel vorbei – ") + points + " Punkte",
+      text: k + (k === 1 ? " Andockung" : " Andockungen") + " geschafft. Deine Ergebniszeile:",
+      fields: [levelText(strength), limitText(limit), points + " Punkte", "Anflug " + (k + 1)],
+      delay: 800,
+    });
+  }
+})();

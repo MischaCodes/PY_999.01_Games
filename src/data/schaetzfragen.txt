@@ -1,0 +1,149 @@
+# Schätzfragen – eingebauter Standardsatz für schaetzen.html
+#
+# Eine Zeile je Frage:  Frage | Antwort | Spielraum
+#   Antwort:   Zahl; Komma für Nachkommastellen, Tausenderpunkte erlaubt (12.500 oder 3,5)
+#   Spielraum: optional; wer genau so weit danebenliegt, bekommt 0 Punkte
+#              (Standard: Betrag der Antwort, also 100 % daneben)
+# Zeilen mit # am Anfang und Leerzeilen werden übergangen.
+# Gespielt über das Codewort: 3. Ziffer 0 = Fragen von hier, die Ziffern danach = Anzahl
+# (siehe <spiel>.txt im Ordner des Genres).
+# Nach Änderungen neu bauen:  python3 build.py schaetzen
+#
+# Stand der Zahlen: 2026; „ungefähr“-Fragen sind gerundet.
+
+# --- Erde und Geografie ---
+Wie hoch ist die Zugspitze? (Meter) | 2.962 | 1.500
+Wie hoch ist der Mount Everest? (Meter) | 8.849 | 4.000
+Wie hoch ist der Mont Blanc? (Meter) | 4.806 | 2.500
+Wie hoch ist das Matterhorn? (Meter) | 4.478 | 2.500
+Wie hoch ist der Brocken im Harz? (Meter) | 1.141 | 700
+Wie hoch ist der Feldberg im Schwarzwald? (Meter) | 1.493 | 800
+Wie lang ist der Rhein? (Kilometer) | 1.233 | 900
+Wie lang ist die Donau? (Kilometer) | 2.857 | 2.000
+Wie lang ist die Elbe? (Kilometer) | 1.094 | 800
+Wie lang ist der Nil ungefähr? (Kilometer) | 6.650 | 4.000
+Wie groß ist der Bodensee? (Quadratkilometer) | 536 | 400
+Wie tief ist der Bodensee an der tiefsten Stelle? (Meter) | 251 | 200
+Wie groß ist die Fläche Deutschlands? (Quadratkilometer) | 357.600 | 250.000
+Wie groß ist die Fläche Berlins? (Quadratkilometer) | 891 | 600
+An wie viele Staaten grenzt Deutschland? | 9 | 6
+Wie viele Bundesländer hat Deutschland? | 16 | 10
+Wie viele Mitgliedsstaaten hat die Europäische Union? | 27 | 15
+Wie viele Mitgliedsstaaten haben die Vereinten Nationen? | 193 | 120
+Wie viele Bundesstaaten haben die USA? | 50 | 30
+Über wie viele Zeitzonen erstreckt sich Russland? | 11 | 8
+Wie lang ist der Erdäquator? (Kilometer) | 40.075 | 30.000
+Wie groß ist der Durchmesser der Erde? (Kilometer) | 12.742 | 10.000
+Wie tief ist der Marianengraben ungefähr? (Meter) | 11.000 | 8.000
+Wie hoch ist der höchste Wasserfall der Erde, der Salto Ángel? (Meter) | 979 | 700
+Wie hoch sind die Hufeisenfälle der Niagarafälle ungefähr? (Meter) | 51 | 35
+Wie lang ist das deutsche Autobahnnetz ungefähr? (Kilometer) | 13.200 | 10.000
+Wie lang ist der Gotthard-Basistunnel? (Kilometer) | 57 | 40
+Wie lang ist der Eurotunnel unter dem Ärmelkanal ungefähr? (Kilometer) | 50 | 35
+
+# --- Menschen und Zahlen ---
+Wie viele Einwohner hat Deutschland ungefähr? (Millionen) | 84 | 50
+Wie viele Einwohner hat Berlin ungefähr? (Millionen) | 3,8 | 3
+Wie viele Einwohner hat Hamburg ungefähr? (Millionen) | 1,9 | 1,5
+Wie viele Menschen leben ungefähr auf der Erde? (Milliarden) | 8,1 | 6
+Wie viele Sprachen werden auf der Welt ungefähr gesprochen? | 7.000 | 5.000
+Wie viele Sitze hat der Bundestag seit der Wahl 2025? | 630 | 400
+Wie viele Bundeskanzler hatte Deutschland bisher (seit 1949, einschließlich Friedrich Merz)? | 10 | 6
+Wie viele Bundespräsidenten hatte Deutschland bisher (seit 1949, einschließlich Frank-Walter Steinmeier)? | 12 | 8
+
+# --- Körper und Natur ---
+Wie viele Knochen hat ein erwachsener Mensch? | 206 | 150
+Wie viele Zähne hat ein Erwachsener samt Weisheitszähnen? | 32 | 20
+Wie viele Milchzähne hat ein Kind? | 20 | 15
+Wie viele Chromosomen hat eine menschliche Körperzelle? | 46 | 30
+Wie viel Blut hat ein erwachsener Mensch ungefähr? (Liter) | 5 | 4
+Wie warm ist die normale Körpertemperatur in Grad Fahrenheit ungefähr? | 98,6 | 60
+Wie lang kann ein Blauwal werden? (Meter) | 30 | 20
+Wie hoch kann eine Giraffe werden? (Meter) | 5,5 | 4
+Wie lange ist eine Elefantenkuh trächtig ungefähr? (Monate) | 22 | 15
+
+# --- Physik und Weltraum ---
+Wie schnell ist Licht im Vakuum? (Kilometer pro Sekunde) | 299.792 | 250.000
+Wie schnell ist Schall in Luft bei 20 °C? (Meter pro Sekunde) | 343 | 250
+Bei wie viel Grad Fahrenheit kocht Wasser auf Meereshöhe? | 212 | 150
+Wo liegt der absolute Nullpunkt? (Grad Celsius) | -273,15 | 200
+Bei wie viel Grad Celsius schmilzt Eisen? | 1.538 | 1.000
+Wie viele chemische Elemente hat das Periodensystem? | 118 | 80
+Wie weit ist der Mond im Mittel von der Erde entfernt? (Kilometer) | 384.400 | 300.000
+Wie groß ist der Durchmesser des Mondes? (Kilometer) | 3.474 | 2.500
+Wie weit ist die Sonne im Mittel von der Erde entfernt? (Millionen Kilometer) | 149,6 | 120
+Wie lange braucht Sonnenlicht bis zur Erde ungefähr? (Minuten) | 8,3 | 6
+Wie viele Planeten hat unser Sonnensystem? | 8 | 6
+In welcher Höhe kreist die Internationale Raumstation ungefähr? (Kilometer) | 400 | 300
+Wie lange braucht die Internationale Raumstation für eine Erdumrundung ungefähr? (Minuten) | 92 | 60
+Wie alt ist das Universum ungefähr? (Milliarden Jahre) | 13,8 | 10
+Wie alt ist die Erde ungefähr? (Milliarden Jahre) | 4,5 | 3,5
+
+# --- Zeit ---
+Wie viele Sekunden hat ein Tag? | 86.400 | 60.000
+Wie viele Minuten hat eine Woche? | 10.080 | 8.000
+Wie viele Stunden hat ein Jahr mit 365 Tagen? | 8.760 | 6.000
+
+# --- Geschichte (Jahreszahlen) ---
+In welchem Jahr fiel die Berliner Mauer? | 1989 | 40
+In welchem Jahr wurde die Berliner Mauer gebaut? | 1961 | 40
+In welchem Jahr landeten erstmals Menschen auf dem Mond? | 1969 | 40
+In welchem Jahr flog der erste Mensch ins All? | 1961 | 40
+In welchem Jahr sank die Titanic? | 1912 | 60
+In welchem Jahr wurde die Bundesrepublik Deutschland gegründet? | 1949 | 40
+In welchem Jahr wurde Deutschland wiedervereinigt? | 1990 | 40
+In welchem Jahr wurde die D-Mark eingeführt? | 1948 | 40
+In welchem Jahr kam der Euro als Bargeld in Umlauf? | 2002 | 20
+In welchem Jahr endete der Zweite Weltkrieg in Europa? | 1945 | 50
+In welchem Jahr erreichte Kolumbus Amerika? | 1492 | 150
+In welchem Jahr veröffentlichte Martin Luther seine 95 Thesen? | 1517 | 150
+In welchem Jahr begann die Französische Revolution? | 1789 | 100
+Um welches Jahr druckte Gutenberg seine Bibel? | 1455 | 150
+In welchem Jahr meldete Carl Benz sein Automobil zum Patent an? | 1886 | 80
+In welchem Jahr wurde der Kölner Dom fertiggestellt? | 1880 | 200
+In welchem Jahr wurde der Eiffelturm eröffnet? | 1889 | 100
+In welchem Jahr fanden die ersten Olympischen Spiele der Neuzeit statt? | 1896 | 80
+In welchem Jahr fand die erste Fußball-Weltmeisterschaft statt? | 1930 | 60
+In welchem Jahr wurde Johann Wolfgang von Goethe geboren? | 1749 | 150
+In welchem Jahr wurde Ludwig van Beethoven geboren? | 1770 | 150
+In welchem Jahr wurde Albert Einstein geboren? | 1879 | 100
+In welchem Jahr wurde Google gegründet? | 1998 | 20
+In welchem Jahr kam das erste iPhone auf den Markt? | 2007 | 20
+
+# --- Bauwerke ---
+Wie hoch ist der Kölner Dom? (Meter) | 157 | 100
+Wie hoch ist das Ulmer Münster? (Meter) | 162 | 100
+Wie hoch ist der Berliner Fernsehturm? (Meter) | 368 | 200
+Wie hoch ist das Brandenburger Tor ungefähr? (Meter) | 26 | 20
+Wie hoch ist der Eiffelturm mit Antennen? (Meter) | 330 | 200
+Wie hoch ist der Burj Khalifa in Dubai? (Meter) | 828 | 500
+Wie hoch ist die Freiheitsstatue samt Sockel ungefähr? (Meter) | 93 | 60
+Wie hoch war die Cheops-Pyramide ursprünglich ungefähr? (Meter) | 147 | 100
+Wie lang ist die Hauptspannweite der Golden Gate Bridge? (Meter) | 1.280 | 900
+
+# --- Sport und Spiel ---
+Wie lang ist ein Marathon? (Meter) | 42.195 | 20.000
+Wie breit ist ein Fußballtor? (Meter) | 7,32 | 5
+Wie hoch hängt ein Basketballkorb? (Meter) | 3,05 | 2
+Welchen Durchmesser hat ein Golfloch? (Millimeter) | 108 | 70
+Wie oft wurde die deutsche Männer-Nationalmannschaft Fußball-Weltmeister? | 4 | 3
+Wie lautet der Weltrekord im 100-Meter-Lauf der Männer? (Sekunden) | 9,58 | 3
+Wie lautet der Weltrekord im Hochsprung der Männer? (Meter) | 2,45 | 1,5
+Wie lautet der Weltrekord im Weitsprung der Männer? (Meter) | 8,95 | 5
+Wie viele Karten hat ein Skatblatt? | 32 | 25
+Wie viele Karten hat ein Pokerblatt ohne Joker? | 52 | 35
+Wie viele Felder hat ein Schachbrett? | 64 | 40
+Mit wie vielen Figuren beginnt jede Seite beim Schach? | 16 | 10
+Wie groß ist die Summe der Augen auf einem normalen Spielwürfel? | 21 | 15
+
+# --- Alltag und Kultur ---
+Wie viele Tasten hat ein übliches Klavier? | 88 | 60
+Wie viele schwarze Tasten hat ein übliches Klavier? | 36 | 25
+Wie viele Sinfonien hat Beethoven vollendet? | 9 | 6
+Wie viele Bände hat die Harry-Potter-Romanreihe? | 7 | 5
+Wie breit ist ein DIN-A4-Blatt? (Millimeter) | 210 | 150
+Wie hoch ist ein DIN-A4-Blatt? (Millimeter) | 297 | 200
+Wie breit ist eine Bankkarte im Scheckkartenformat? (Millimeter) | 85,6 | 60
+Wie viele Stellen hat eine deutsche IBAN? | 22 | 15
+Wie viele Ziffern hat eine heutige ISBN? | 13 | 10
+Wie viele Bit hat ein Byte? | 8 | 6

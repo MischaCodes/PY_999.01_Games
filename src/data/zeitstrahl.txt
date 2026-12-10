@@ -1,0 +1,63 @@
+# Ereignisse für den Zeitstrahl – eingebauter Standardsatz.
+#
+# Eine Zeile je Ereignis:  Ereignis | Jahr
+# Jahre vor Christus mit Minus, z. B. „Ermordung Julius Caesars | -44“.
+# Ereignisse mit gleichem Jahr kommen nie in dieselbe Runde.
+# Eigene Ereignisse einfach hier ergänzen. Nach einer Änderung: python3 build.py
+
+Ermordung Julius Caesars | -44
+Varusschlacht im Teutoburger Wald | 9
+Untergang Pompejis beim Ausbruch des Vesuv | 79
+Eröffnung des Kolosseums in Rom | 80
+Kaiserkrönung Karls des Großen | 800
+Magna Carta in England | 1215
+Gutenberg druckt mit beweglichen Lettern (um) | 1450
+Eroberung Konstantinopels durch die Osmanen | 1453
+Kolumbus erreicht Amerika | 1492
+Luthers 95 Thesen | 1517
+Westfälischer Frieden beendet den Dreißigjährigen Krieg | 1648
+Newton veröffentlicht die „Principia“ | 1687
+Mozart wird geboren | 1756
+Beethoven wird geboren | 1770
+Unabhängigkeitserklärung der USA | 1776
+Sturm auf die Bastille | 1789
+Brandenburger Tor fertiggestellt | 1791
+Goethes „Faust I“ erscheint | 1808
+Wiener Kongress beginnt | 1814
+Hambacher Fest | 1832
+Erste deutsche Eisenbahn (Nürnberg–Fürth) | 1835
+Erste Weltausstellung in London | 1851
+Darwin veröffentlicht „Über die Entstehung der Arten“ | 1859
+Gründung des Deutschen Kaiserreichs | 1871
+Bell erhält das Patent für das Telefon | 1876
+Kölner Dom vollendet | 1880
+Benz meldet sein Automobil zum Patent an | 1886
+Eiffelturm eröffnet | 1889
+Röntgen entdeckt die X-Strahlen | 1895
+Erste Olympische Spiele der Neuzeit in Athen | 1896
+Erster Motorflug der Brüder Wright | 1903
+Einstein veröffentlicht die spezielle Relativitätstheorie | 1905
+Untergang der Titanic | 1912
+Beginn des Ersten Weltkriegs | 1914
+Frauenwahlrecht in Deutschland | 1918
+Fleming entdeckt das Penicillin | 1928
+Börsenkrach in New York | 1929
+Erste Fußball-Weltmeisterschaft | 1930
+Ende des Zweiten Weltkriegs in Europa | 1945
+Währungsreform: Einführung der D-Mark | 1948
+Gründung der Bundesrepublik Deutschland | 1949
+Erste Sendung der Tagesschau | 1952
+„Wunder von Bern“: Deutschland erstmals Fußball-Weltmeister | 1954
+Römische Verträge: Gründung der EWG | 1957
+Bau der Berliner Mauer | 1961
+Erste Saison der Fußball-Bundesliga | 1963
+Erste Herztransplantation | 1967
+Erste Mondlandung | 1969
+Reaktorunglück von Tschernobyl | 1986
+Fall der Berliner Mauer | 1989
+Deutsche Wiedervereinigung | 1990
+Euro-Bargeld wird eingeführt | 2002
+Erstes iPhone wird vorgestellt | 2007
+Reaktorunglück von Fukushima | 2011
+Erstes Foto eines Schwarzen Lochs veröffentlicht | 2019
+WHO erklärt Corona zur Pandemie | 2020

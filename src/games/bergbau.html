@@ -1,0 +1,292 @@
+@@title Asteroidenbergbau
+@@sub Ein Weltraum-Fangspiel mit Seilwinde.
+@@known Gold Miner
+@@genre Weltraum
+@@css
+  /* Punkte blinken kurz in Warnfarbe, wenn es Punkte gibt (Klasse .up, siehe bump()). */
+  .score.up { color: var(--warn); }
+  .play { outline: none; }
+  /* Spielfeld als Canvas, 400 × 500 Einheiten (4:5). Tippen schießt den Haken ab. */
+  canvas#cv { display: block; width: min(100%, 440px, calc(60vh * 4 / 5)); aspect-ratio: 4 / 5; margin: 0 auto;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--well); touch-action: none; cursor: pointer; }
+  .stats { display: flex; justify-content: center; gap: 18px; margin-top: 10px; }
+  .stats .lbl { color: var(--muted); font-size: .8rem; margin: 0; text-align: center; }
+  .stats .val { font: 700 1.2rem/1.2 ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; text-align: center; }
+  .stats .val.low { color: var(--warn); }
+  .stats .val.good { color: var(--ok); }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 4 Min), 2. Spielstärke (Soll je Schicht, Tempo der Brocken, Pendeltempo).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in bergbau.txt. -->
+{{levels:kleines Soll · ruhige Brocken|etwas mehr Soll|mittleres Soll · flotte Brocken|hohes Soll · schnelle Brocken|sehr hohes Soll · sehr schnelle Brocken}}
+{{limit:4}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (etwas mehr Soll)}}
+@@rules
+        <li>Oben hängt deine <b>Sonde</b>. Ihr <b>Haken</b> pendelt hin und her. Tippe aufs Spielfeld (oder <kbd>Leertaste</kbd>), um ihn abzuschießen.</li>
+        <li>Trifft er einen <b>Brocken</b>, zieht die Winde ihn herein – große und schwere langsam. Wert: <b>Erz</b> (gelb) viel, <b>Kristall</b> (blau, klein) am meisten, Gestein wenig, <b>Schrott</b> (eckig) fast nichts und sehr schwer.</li>
+        <li>Jede <b>Schicht</b> dauert 40 Sekunden und hat ein <b>Soll</b>. Schaffst du es früher, gibt es 5 Punkte je übriger Sekunde, und die nächste Schicht beginnt. Verfehlst du das Soll, ist das Spiel vorbei.</li>
+        <li>Punkte = Wert aller Brocken plus Zeitbonus. Das Spiel endet auch, wenn das Zeitlimit abgelaufen ist. Wer die meisten Punkte hat, gewinnt.</li>
+@@game
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta" id="meta"></div>
+      </div>
+      <!-- tabindex: das Spielfeld kann den Fokus bekommen und empfängt so die Tasten -->
+      <div class="play" id="play" tabindex="0" aria-label="Spielfeld"><canvas id="cv"></canvas></div>
+      <div class="stats">
+        <div><p class="lbl">Schicht</p><div class="val" id="shift">1</div></div>
+        <div><p class="lbl">Soll</p><div class="val" id="quota">0/0</div></div>
+        <div><p class="lbl">Schichtzeit</p><div class="val" id="clock">0:40</div></div>
+        <div id="timeBox"><p class="lbl">Restzeit</p><div class="val" id="time">0:00</div></div>
+      </div>
+    </div>
+@@js
+{{include:canvas.js}}
+
+/* ===== Asteroidenbergbau: Logik ===== */
+/* Spielfeld VW × VH Einheiten. Die Winde sitzt bei ORIGIN; der Haken pendelt mit dem Ausschlag SWING um die
+   Senkrechte. Abgeschossen fliegt er mit SHOOT Einheiten/s geradeaus, bis er einen Brocken trifft oder den Rand
+   erreicht, und wird dann eingeholt – mit Brocken umso langsamer, je schwerer dieser ist. */
+const VW = 400, VH = 500, ORIGIN = [200, 64], SWING = 1.25, SHOOT = 340, REEL = 380, HOOK = 7;
+const SHIFT_SEC = 40, BONUS_PER_SEC = 5;
+// Arten: Wert je Größe, Gewicht (bremst die Winde), Anteil.
+const KINDS = {
+  stone:   { value: (r) => Math.round(r * 0.8), weight: 1.0 },
+  ore:     { value: (r) => Math.round(r * 3.5), weight: 1.3 },
+  crystal: { value: () => 120, weight: 0.4 },
+  junk:    { value: () => 5, weight: 2.4 },
+};
+// Spielstärke → Soll der ersten Schicht als Anteil am Wert aller Brocken (je Schicht 4 Prozentpunkte mehr, höchstens 75 %),
+// Tempo der Brocken und Pendeldauer (s).
+const LEVELS = { 1: { share: 0.3, speed: 14, period: 3.4 }, 2: { share: 0.35, speed: 18, period: 3.1 }, 3: { share: 0.4, speed: 24, period: 2.8 },
+                 4: { share: 0.45, speed: 30, period: 2.5 }, 5: { share: 0.5, speed: 36, period: 2.2 } };
+
+/* Schicht s aus dem Codewort: 14–18 Brocken in vier Bändern unterhalb der Sonde, ohne sich zu überlappen.
+   Jeder Brocken treibt waagrecht (Band für Band abwechselnd nach links und rechts) und kommt am anderen Rand wieder herein. */
+function makeShift(word, level, s) {
+  const cfg = LEVELS[level], rnd = seeded("bergbau", word, level, s), rocks = [];
+  const n = 14 + Math.min(4, s);
+  for (let tries = 0; rocks.length < n && tries < 500; tries++) {
+    const band = randInt(rnd, 4), y = 150 + band * 80 + rnd() * 50, k = rnd();
+    const kind = k < 0.12 ? "crystal" : k < 0.38 ? "ore" : k < 0.55 ? "junk" : "stone";
+    const r = kind === "crystal" ? 9 : kind === "junk" ? 14 + rnd() * 8 : 12 + rnd() * 20, x = rnd() * VW;
+    if (rocks.some((o) => Math.hypot(o.x - x, o.y - y) < o.r + r + 8)) continue;
+    const dir = band % 2 ? -1 : 1, speed = cfg.speed * (0.6 + rnd() * 0.8) * (1 + 0.06 * s);
+    rocks.push({ x, y, r, kind, vx: dir * speed, value: KINDS[kind].value(r), spin: rnd() * 6 });
+  }
+  const total = rocks.reduce((sum, r) => sum + r.value, 0);
+  return { rocks, quota: Math.max(10, Math.round((total * Math.min(0.75, cfg.share + 0.04 * s)) / 10) * 10) };
+}
+
+// Tempo der Winde mit einem Brocken: je größer und schwerer, desto langsamer.
+function reelSpeed(rock) { return rock ? REEL / (1 + (KINDS[rock.kind].weight * rock.r * rock.r) / 500) : REEL * 1.4; }
+
+const GAME = scoreGame("bergbau", "Schicht");
+
+/* ===== Asteroidenbergbau: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  // S: aktuelle Schicht; s: ihre Nummer; got: Wert dieser Schicht; hook: { state: „swing“, „out“ oder „in“, a: Winkel, len: Seillänge, rock };
+  // left: Restzeit der Schicht; mode: „ready“, „play“, „pass“ (Soll geschafft) oder „fail“.
+  let word = "", strength = 1, limit = 0, cfg = null, S = null, s = 0, got = 0, hook = null, phase = 0, left = 0, pops = [];
+  let points = 0, mode = "ready", freeze = 0, banner = "", playing = false, timeUp = false, t = 0, scale = 1, timeLeft = null, colors = {}, stars = [];
+
+  const cv = $("cv"), ctx = cv.getContext("2d"), sparkle = sparks();   // Funken (nur Bild)
+  const loop = gameLoop(step);
+
+  function readColors() {
+    colors = cssColors({ ink: "--ink", panel: "--panel", muted: "--muted", line: "--line", cell: "--cell", accent: "--accent", lamp: "--lamp", ok: "--ok", bad: "--bad", warn: "--warn" });
+  }
+
+  UI.start((p) => {
+    word = p.word; strength = p.level; limit = p.limit; cfg = LEVELS[strength];
+    s = 0; points = 0; t = 0; timeUp = false;
+    stars = makeStars(seeded("bergbau", word, "sterne"), 70, VW, VH);
+    $("meta").textContent = levelText(strength) + " · " + limitText(limit);
+    $("timeBox").hidden = !limit;
+    timeLeft = limitWatch(limit, $("time"));
+    readColors(); scale = fitCanvas(cv, VW);
+    newShift();
+    playing = true;
+    loop.start();
+    $("play").focus();
+  });
+
+  window.addEventListener("resize", () => { if (playing) { scale = fitCanvas(cv, VW); draw(); } });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); if (playing) draw(); });
+
+  function newShift() {
+    S = makeShift(word, strength, s);
+    got = 0; left = SHIFT_SEC; pops = []; phase = 0;
+    hook = { state: "swing", a: 0, len: 0, rock: null };
+    mode = "ready"; freeze = 1.4; banner = "Schicht " + (s + 1) + " · Soll " + S.quota;
+  }
+
+  function step(dt) {
+    t += dt;
+    if (timeLeft()) { timeUp = true; return end(); }
+    update(dt);
+    if (playing) draw();
+  }
+
+  const tipOf = () => [ORIGIN[0] + Math.sin(hook.a) * (24 + hook.len), ORIGIN[1] + Math.cos(hook.a) * (24 + hook.len)];
+
+  function update(dt) {
+    for (const pp of pops) { pp.t -= dt; pp.y -= 30 * dt; }
+    pops = pops.filter((pp) => pp.t > 0);
+    sparkle.update(dt);
+    if (mode !== "play") {
+      if ((freeze -= dt) > 0) return;
+      if (mode === "ready") { mode = "play"; banner = ""; return; }
+      if (mode === "fail") return end();
+      s++; return newShift();
+    }
+    left -= dt;
+    if (left <= 0) { left = 0; mode = "fail"; freeze = 1.8; banner = "Soll verfehlt"; SFX.play("lose"); return; }
+    for (const r of S.rocks) {
+      if (r === hook.rock) continue;
+      r.x += r.vx * dt; r.spin += dt * 0.6;
+      if (r.x < -r.r) r.x += VW + 2 * r.r; if (r.x > VW + r.r) r.x -= VW + 2 * r.r;
+    }
+    if (hook.state === "swing") {
+      phase += ((2 * Math.PI) / cfg.period) * dt;
+      hook.a = SWING * Math.sin(phase);
+    } else if (hook.state === "out") {
+      hook.len += SHOOT * dt;
+      const [x, y] = tipOf();
+      const hit = S.rocks.find((r) => Math.hypot(r.x - x, r.y - y) < r.r + HOOK);
+      if (hit) { hook.rock = hit; hook.state = "in"; sparkle.burst(x, y, colors.lamp, 10, 80); SFX.play("hit", 1.3); }
+      else if (x < 0 || x > VW || y > VH) hook.state = "in";
+    } else {
+      hook.len -= reelSpeed(hook.rock) * dt;
+      if (hook.rock) { const [x, y] = tipOf(); hook.rock.x = x + Math.sin(hook.a) * hook.rock.r * 0.7; hook.rock.y = y + Math.cos(hook.a) * hook.rock.r * 0.7; }
+      if (hook.len <= 0) {
+        hook.len = 0; hook.state = "swing";
+        if (hook.rock) {
+          const v = hook.rock.value;
+          got += v; points += v; bump($("score"));
+          pops.push({ x: ORIGIN[0], y: ORIGIN[1] + 40, text: "+" + v, t: 0.9 });
+          SFX.play("coin", v >= 100 ? 1.25 : 1);
+          S.rocks = S.rocks.filter((r) => r !== hook.rock);
+          hook.rock = null;
+          if (got >= S.quota) {
+            const bonus = Math.ceil(left) * BONUS_PER_SEC;
+            points += bonus; mode = "pass"; freeze = 1.8; banner = "Soll geschafft! +" + bonus;
+            SFX.play("level");
+          }
+        }
+      }
+    }
+  }
+
+  function shoot() { if (playing && mode === "play" && hook.state === "swing") { hook.state = "out"; SFX.play("whoosh"); } }
+
+  // Brocken zeichnen: Gestein und Erz als unregelmäßige Vielecke, Kristall als Raute, Schrott als Kasten.
+  function drawRock(r) {
+    ctx.save(); ctx.translate(r.x, r.y); ctx.rotate(r.spin);
+    ctx.lineWidth = 1.2;
+    if (r.kind === "crystal") {   // leuchtender Kristall mit Facetten
+      halo(ctx, 0, 0, r.r * 2.2, "#7af0ff", 0.4 + 0.15 * Math.sin(t * 4 + r.r));
+      const g = ctx.createLinearGradient(-r.r, -r.r, r.r, r.r);
+      g.addColorStop(0, "#e8fdff"); g.addColorStop(0.5, "#5fd8f0"); g.addColorStop(1, "#2a6bd0");
+      ctx.fillStyle = g; ctx.strokeStyle = "#e8fdff";
+      ctx.beginPath(); ctx.moveTo(0, -r.r * 1.3); ctx.lineTo(r.r, 0); ctx.lineTo(0, r.r * 1.3); ctx.lineTo(-r.r, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -r.r * 1.3); ctx.lineTo(0, r.r * 1.3); ctx.moveTo(-r.r, 0); ctx.lineTo(r.r, 0);
+      ctx.strokeStyle = "rgba(255,255,255,.4)"; ctx.stroke();
+    } else if (r.kind === "junk") {   // Schrott: rostiger Kasten mit Nieten
+      gradRect(ctx, -r.r, -r.r * 0.7, 2 * r.r, 1.4 * r.r, "#8a6a5a", 2);
+      ctx.strokeStyle = "#c8a088"; ctx.strokeRect(-r.r, -r.r * 0.7, 2 * r.r, 1.4 * r.r);
+      ctx.beginPath(); ctx.moveTo(-r.r, 0); ctx.lineTo(r.r, 0); ctx.stroke();
+      ctx.fillStyle = "#e0c0a8";
+      for (const [x, y] of [[-0.75, -0.45], [0.75, -0.45], [-0.75, 0.45], [0.75, 0.45]]) { ctx.beginPath(); ctx.arc(x * r.r, y * r.r, 1.4, 0, 2 * Math.PI); ctx.fill(); }
+    } else {   // Gestein bzw. Erz mit goldenen Adern
+      const ore = r.kind === "ore";
+      ctx.beginPath();
+      for (let i = 0; i < 9; i++) { const a = (i * 2 * Math.PI) / 9, k = 0.82 + 0.18 * Math.sin(i * 2.7 + r.r); ctx.lineTo(Math.cos(a) * r.r * k, Math.sin(a) * r.r * k); }
+      ctx.closePath();
+      const g = ctx.createRadialGradient(-r.r * 0.4, -r.r * 0.4, 1, 0, 0, r.r);
+      g.addColorStop(0, ore ? "#d8c088" : "#b0aab8"); g.addColorStop(1, ore ? "#5a4020" : "#3a3848");
+      if (ore) glow(ctx, colors.lamp, 10);
+      ctx.fillStyle = g; ctx.fill();
+      glow(ctx);
+      ctx.strokeStyle = ore ? shade(colors.lamp, 0.2, 0.8) : "rgba(220,220,255,.35)"; ctx.stroke();
+      if (ore) {
+        ctx.fillStyle = colors.lamp;
+        for (let i = 0; i < 4; i++) { const a = i * 1.7 + r.r; ctx.beginPath(); ctx.arc(Math.cos(a) * r.r * 0.45, Math.sin(a) * r.r * 0.45, r.r * 0.12, 0, 2 * Math.PI); ctx.fill(); }
+      }
+    }
+    ctx.restore();
+  }
+
+  // Zeichnen: Sterne, Sonde, Seil mit Haken, Brocken, Punkteanzeigen, Hinweistext, Zähler.
+  function draw() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    drawStars(ctx, stars, colors.ink, t, 0, VH);
+    for (const r of S.rocks) drawRock(r);
+    // Sonde: Körper mit Metallglanz, Sonnensegeln und Positionslichtern
+    for (const px of [ORIGIN[0] - 90, ORIGIN[0] + 40]) {
+      const g = ctx.createLinearGradient(px, 0, px + 50, 0);
+      g.addColorStop(0, "#2a4fb0"); g.addColorStop(0.5, "#5f8cff"); g.addColorStop(1, "#1d3580");
+      ctx.fillStyle = g; ctx.fillRect(px, ORIGIN[1] - 32, 50, 16);
+      ctx.strokeStyle = "rgba(200,220,255,.45)"; ctx.lineWidth = 0.7; ctx.beginPath();
+      for (let gx = 10; gx < 50; gx += 10) { ctx.moveTo(px + gx, ORIGIN[1] - 32); ctx.lineTo(px + gx, ORIGIN[1] - 16); }
+      ctx.stroke();
+    }
+    const body = ctx.createLinearGradient(0, ORIGIN[1] - 40, 0, ORIGIN[1] - 6);
+    body.addColorStop(0, "#eef0ff"); body.addColorStop(1, "#6a70a8");
+    glow(ctx, colors.accent, 12);
+    ctx.fillStyle = body; ctx.strokeStyle = "#c8ccff"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(ORIGIN[0] - 34, ORIGIN[1] - 40, 68, 34, 8); ctx.fill(); ctx.stroke();
+    glow(ctx);
+    for (const [lx, c] of [[-28, colors.bad], [28, colors.ok]]) {
+      ctx.globalAlpha = 0.5 + 0.5 * Math.sin(t * 4 + lx); halo(ctx, ORIGIN[0] + lx, ORIGIN[1] - 34, 6, c, 1); ctx.globalAlpha = 1;
+    }
+    ctx.beginPath(); ctx.arc(ORIGIN[0], ORIGIN[1] - 6, 8, 0, Math.PI); ctx.fillStyle = "#2a2f5a"; ctx.fill();
+    // Seil und Haken; beim Pendeln eine gestrichelte Ziellinie
+    const [hx, hy] = tipOf();
+    if (hook.state === "swing" && mode === "play") {
+      ctx.strokeStyle = colors.lamp; ctx.globalAlpha = 0.35; ctx.setLineDash([3, 6]); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx + Math.sin(hook.a) * 600, hy + Math.cos(hook.a) * 600); ctx.stroke();
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+    }
+    ctx.strokeStyle = "#d8dcff"; ctx.lineWidth = 2;
+    glow(ctx, colors.accent, 6);
+    ctx.beginPath(); ctx.moveTo(ORIGIN[0], ORIGIN[1]); ctx.lineTo(hx, hy); ctx.stroke();
+    ctx.save(); ctx.translate(hx, hy); ctx.rotate(-hook.a);
+    ctx.strokeStyle = colors.lamp; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(-HOOK, -2); ctx.lineTo(-HOOK, 5); ctx.lineTo(0, 9); ctx.lineTo(HOOK, 5); ctx.lineTo(HOOK, -2); ctx.stroke();
+    ctx.restore();
+    glow(ctx);
+    sparkle.draw(ctx);
+    ctx.font = "800 17px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    glow(ctx, colors.ok, 8);
+    for (const pp of pops) { ctx.globalAlpha = Math.min(1, pp.t * 2); ctx.fillStyle = colors.ok; ctx.fillText(pp.text, pp.x, pp.y); }
+    glow(ctx);
+    ctx.globalAlpha = 1;
+    if (banner) drawBanner(ctx, banner, VW / 2, VH * 0.5, 18, colors);
+    $("score").textContent = points;
+    $("shift").textContent = s + 1;
+    const q = $("quota");
+    q.textContent = got + "/" + S.quota; q.classList.toggle("good", got >= S.quota);
+    const c = $("clock");
+    c.textContent = fmtSec(Math.ceil(left)); c.classList.toggle("low", left <= 10);
+  }
+
+  cv.addEventListener("pointerdown", (ev) => { ev.preventDefault(); $("play").focus(); shoot(); });
+  $("play").addEventListener("keydown", (ev) => { if (ev.key === " " || ev.key === "Enter" || ev.key === "ArrowDown") { ev.preventDefault(); if (!ev.repeat) shoot(); } });
+
+  function end() {
+    if (!playing) return;
+    playing = false;
+    loop.stop();
+    draw();
+    UI.finish({
+      title: (timeUp ? "Zeit abgelaufen – " : "Feierabend – ") + points + " Punkte",
+      text: s + (s === 1 ? " Schicht" : " Schichten") + " mit erfülltem Soll. Deine Ergebniszeile:",
+      fields: [levelText(strength), limitText(limit), points + " Punkte", "Schicht " + (s + 1)],
+      delay: 800,
+    });
+  }
+})();

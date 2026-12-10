@@ -1,0 +1,14 @@
+# Eigene Paare für paarsuche.html
+#
+# Gleiches Format wie paare.txt:  Thema: Karte A = Karte B; Karte A = Karte B; …
+#   Ohne „Thema:“ gilt das Thema „Allgemein“. Je Karte höchstens 40 Zeichen.
+# Anders als beim Standardsatz werden ALLE eigenen Paare zusammen verwendet, egal welches Thema.
+# Zeilen mit # am Anfang und Leerzeilen werden übergangen.
+#
+# Gespielt werden sie über das Codewort: 3. Ziffer 1 = Paare aus dieser Datei, 0 = aus paare.txt;
+# die Ziffern danach = Anzahl (siehe <spiel>.txt im Ordner des Genres).
+# Nach Änderungen neu bauen:
+#   python3 build.py paarsuche
+#
+# Beispiele (zum Verwenden das # entfernen):
+# Projekt: SOP = Start of Production; PEP = Produktentstehungsprozess

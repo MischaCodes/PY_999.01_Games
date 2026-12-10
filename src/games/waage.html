@@ -1,0 +1,173 @@
+@@title Waagschale
+@@sub Ein Verteil-Rätsel mit Gewichten.
+@@genre Logik
+@@css
+  /* Jede Waage als Karte: Balken (.beam, per JS geneigt), links der feste Block, rechts die aufgelegten Gewichte.
+     .sel = ausgewähltes Gewicht, .even = Waage im Gleichgewicht. Darunter der Vorrat. */
+  .scales { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .scale { border: 1px solid var(--line); border-radius: 10px; padding: 10px 10px 8px; background: var(--cell); cursor: pointer; touch-action: manipulation; }
+  .scale.even { border-color: var(--ok); box-shadow: inset 0 0 0 1px var(--ok); }
+  .scale.target { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .beam { position: relative; height: 4px; margin: 26px 6px 0; background: var(--ink); border-radius: 2px; transition: transform .25s; }
+  .beam::after { content: ""; position: absolute; left: 50%; top: 4px; transform: translateX(-50%); border: 8px solid transparent; border-bottom-color: var(--muted); border-top: 0; width: 0; height: 0; margin-top: 0; }
+  .beam .fix { position: absolute; left: 0; bottom: 6px; min-width: 38px; padding: 2px 6px; border-radius: 5px; background: var(--ink); color: var(--panel); font: 700 .95rem ui-monospace, Consolas, monospace; text-align: center; }
+  .beam .load { position: absolute; right: 0; bottom: 6px; font: 700 .85rem ui-monospace, Consolas, monospace; color: var(--muted); }
+  .pan { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; min-height: 34px; margin-top: 14px; }
+  .sum { text-align: center; color: var(--muted); font-size: .85rem; margin: 6px 0 0; }
+  .sum b { color: var(--ink); }
+  .w { min-width: 36px; padding: 5px 8px; font: 700 1rem ui-monospace, Consolas, monospace; border-radius: 7px; touch-action: manipulation; }
+  .w.sel { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .stock { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; min-height: 42px; margin-top: 14px; padding: 10px; border: 1px dashed var(--line); border-radius: 10px; }
+  .stock .w { min-width: 44px; padding: 8px 10px; font-size: 1.1rem; }
+  .lbl { color: var(--muted); font-size: .85rem; margin: 12px 0 0; text-align: center; }
+  /* Aufwertung: Waagen als Karten mit Messingbalken, Gewichte als Metallklötze */
+  .scale { background: linear-gradient(170deg, var(--panel), var(--cell)); box-shadow: 0 2px 6px rgba(0, 0, 0, .08); transition: box-shadow .2s, border-color .2s; }
+  .scale.even { box-shadow: inset 0 0 0 1px var(--ok), 0 0 14px color-mix(in srgb, var(--ok) 35%, transparent); }
+  .beam { height: 5px; background: linear-gradient(180deg, #e8c060, #a07818); }
+  .w { background: linear-gradient(180deg, color-mix(in srgb, var(--muted) 18%, var(--panel)), color-mix(in srgb, var(--muted) 38%, var(--cell)));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 2px 3px rgba(0, 0, 0, .15); }
+  .w.sel { background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 50%, transparent); }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (Zahl der Waagen und Gewichte).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in waage.txt. -->
+{{levels:2 Waagen · 5 Gewichte|2 Waagen · 7 Gewichte|3 Waagen · 8 Gewichte|3 Waagen · 10 Gewichte|4 Waagen · 12 Gewichte}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (2 Waagen, 7 Gewichte)}}
+@@rules
+        <li>Auf jeder <b>Waage</b> liegt links ein fester Block. Verteile <b>alle Gewichte</b> aus dem Vorrat so auf die rechten Schalen, dass jede Waage im Gleichgewicht ist.</li>
+        <li>Tippe ein Gewicht an und dann die Waage, auf die es soll. Ein Gewicht auf einer Waage antippen legt es zurück in den Vorrat.</li>
+        <li>Jedes Auflegen und Zurücklegen zählt als <b>Zug</b>. Das Rätsel ist immer lösbar, oft auf mehrere Arten.</li>
+        <li>Wer am schnellsten fertig ist, gewinnt; bei Gleichstand zählen weniger Züge.</li>
+@@game
+    <!-- Kopf mit Uhr und Zügen; darunter die Waagen und der Vorrat (alles per JS). -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Züge: <b id="moves">0</b></div>
+      </div>
+      <div class="scales" id="scales"></div>
+      <p class="lbl">Vorrat – Gewicht antippen, dann eine Waage</p>
+      <div class="stock" id="stock"></div>
+    </div>
+@@js
+/* ===== Waagschale: Logik ===== */
+// Spielstärke → Zahl der Waagen k, Zahl der Gewichte n und größtes Gewicht.
+const LEVELS = { 1: { k: 2, n: 5, max: 9 }, 2: { k: 2, n: 7, max: 9 }, 3: { k: 3, n: 8, max: 9 }, 4: { k: 3, n: 10, max: 12 }, 5: { k: 4, n: 12, max: 12 } };
+
+/* Rätsel aus dem Codewort: n Gewichte (1 bis max), zufällig auf k Waagen verteilt, jede mit mindestens zwei;
+   die festen Blöcke wiegen so viel wie die Gewichte ihrer Waage – so ist das Rätsel sicher lösbar.
+   Verschiedene Waagen bekommen verschiedene Blöcke. Ergebnis: { weights (gemischt), targets, solution }. */
+function generate(word, level) {
+  const { k, n, max } = LEVELS[level], rnd = seeded("waage", word, level);
+  for (;;) {
+    const weights = Array.from({ length: n }, () => 1 + randInt(rnd, max));
+    const order = shuffle([...weights.keys()], rnd), groups = Array.from({ length: k }, () => []);
+    order.forEach((w, i) => groups[i < 2 * k ? i % k : randInt(rnd, k)].push(w));
+    const targets = groups.map((g) => g.reduce((s, i) => s + weights[i], 0));
+    if (new Set(targets).size === k) return { weights, targets, solution: groups };
+  }
+}
+
+/* Beschreibung für common.js. Ergebniszeile: Stärke | Limit | gelöst/nicht gelöst | n Züge.
+   Rangliste: Gelöste zuerst, dann schnellere Zeit, dann weniger Züge. */
+const GAME = {
+  id: "waage",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 4) return null;
+    const level = parseLevel(f[0]), limit = parseLimit(f[1]), s = parseSolved(f[2]), moves = parseCount(f[3], "Züge");
+    return level && limit !== null && s && moves !== null ? { level, limit, ...s, moves } : null;
+  },
+  group: (r) => levelText(r.level) + " · " + limitText(r.limit),
+  compare: (a, b) => (b.solved - a.solved) || (a.tenths - b.tenths) || (a.moves - b.moves),
+  columns: ["Zeit", "Züge"],
+  cells: (r) => [r.solved ? fmtTenths(r.tenths) : "nicht gelöst", String(r.moves)],
+};
+
+/* ===== Waagschale: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // puz: Rätsel; place[i]: Waage, auf der Gewicht i liegt (-1 = Vorrat); sel: ausgewähltes Gewicht oder -1.
+  let puz = null, place = [], sel = -1, moves = 0, clk = null, playing = false;
+
+  UI.start((p) => {
+    puz = generate(p.word, p.level);
+    place = puz.weights.map(() => -1); sel = -1; moves = 0;
+    $("moves").textContent = "0";
+    $("meta").textContent = levelText(p.level) + " · " + limitText(p.limit);
+    draw();
+    playing = true;
+    clk = UI.clock($("clock"), p.limit, () => end(false));
+  });
+
+  const load = (s) => place.reduce((sum, at, i) => sum + (at === s ? puz.weights[i] : 0), 0);
+
+  // Gewicht-Knopf; im Vorrat wählt er aus, auf einer Waage legt er zurück.
+  function weightBtn(i) {
+    const b = el("button", "w" + (i === sel ? " sel" : ""), String(puz.weights[i]));
+    b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (!playing) return;
+      if (place[i] >= 0) { place[i] = -1; sel = -1; count(); SFX.play("drop"); }
+      else { sel = sel === i ? -1 : i; SFX.play("tap"); }
+      draw();
+    });
+    return b;
+  }
+
+  // Waagen und Vorrat zeichnen; der Balken neigt sich zur schwereren Seite (höchstens 12°).
+  function draw() {
+    $("scales").replaceChildren(...puz.targets.map((goal, s) => {
+      const have = load(s), card = el("div", "scale" + (have === goal ? " even" : sel >= 0 ? " target" : ""));
+      const beam = card.appendChild(el("div", "beam"));
+      beam.style.transform = "rotate(" + (Math.max(-1, Math.min(1, (have - goal) / Math.max(4, goal * 0.5))) * 12) + "deg)";
+      beam.appendChild(el("span", "fix", String(goal)));
+      beam.appendChild(el("span", "load", have ? String(have) : ""));
+      const pan = card.appendChild(el("div", "pan"));
+      place.forEach((at, i) => { if (at === s) pan.appendChild(weightBtn(i)); });
+      const sum = card.appendChild(el("p", "sum"));
+      sum.append("Block ", el("b", "", String(goal)), " · Schale ", el("b", "", String(have)));
+      card.addEventListener("click", () => {
+        if (!playing || sel < 0) return;
+        place[sel] = s; sel = -1; count(); draw();
+        SFX.play(load(s) === puz.targets[s] ? "good" : "thud", 1.4);
+        check();
+      });
+      return card;
+    }));
+    const stock = place.map((at, i) => (at < 0 ? i : -1)).filter((i) => i >= 0);
+    $("stock").replaceChildren(...(stock.length ? stock.map(weightBtn) : [el("span", "hint", "leer")]));
+  }
+
+  function count() { $("moves").textContent = ++moves; }
+
+  // Gelöst: Vorrat leer und jede Waage im Gleichgewicht.
+  function check() {
+    if (place.every((at) => at >= 0) && puz.targets.every((g, s) => load(s) === g)) end(true);
+  }
+
+  // Spielende: eine mögliche Verteilung zeigen.
+  function end(solved) {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player;
+    const tbl = el("table"), head = el("tr");
+    for (const h of ["Waage", "Block", "Gewichte"]) head.appendChild(el("th", "", h));
+    tbl.appendChild(el("thead")).appendChild(head);
+    const body = tbl.appendChild(el("tbody"));
+    puz.solution.forEach((g, s) => {
+      const tr = body.appendChild(el("tr"));
+      tr.appendChild(el("td", "num", String(s + 1)));
+      tr.appendChild(el("td", "num", String(puz.targets[s])));
+      tr.appendChild(el("td", "", g.map((i) => puz.weights[i]).join(" + ")));
+    });
+    UI.finish({
+      title: solved ? "Alles im Gleichgewicht in " + fmtTenths(t) + "!" : "Zeit abgelaufen",
+      ok: solved,
+      text: (solved ? "Mit " + moves + " Zügen. " : "Leider nicht ganz ausgeglichen. ") + "Deine Ergebniszeile:",
+      fields: [levelText(p.level), limitText(p.limit), solvedText(solved, t), moves + " Züge"],
+      extra: UI.solution("Eine mögliche Lösung", "Waagen von links oben nach rechts unten; oft gibt es weitere.", tbl),
+      delay: solved ? 900 : 400,
+    });
+  }
+})();

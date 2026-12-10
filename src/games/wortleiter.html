@@ -1,0 +1,214 @@
+@@title Wortleiter
+@@sub Ein Wörter-Umbau-Rätsel.
+@@known Word Ladder
+@@genre Wort
+@@css
+  /* Leiter: Startwort oben, eigene Schritte darunter, Zielwort unten. Wörter in Festbreitenschrift,
+     der geänderte Buchstabe hervorgehoben (.chg). */
+  .ladder { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 6px 0 12px; }
+  .ladder .w { font: 700 1.5rem/1.2 ui-monospace, Consolas, monospace; letter-spacing: .3em; padding: 4px 6px 4px 12px;
+    border-radius: 8px; background: var(--cell); border: 1px solid var(--line); }
+  .ladder .w.goal { border-style: dashed; color: var(--accent); }
+  .ladder .w.start { color: var(--muted); }
+  .ladder .chg { color: var(--warn); }
+  .ladder .dots { color: var(--muted); }
+  .entry { display: flex; gap: 8px; }
+  .entry input { flex: 1; text-transform: uppercase; font: 700 1.2rem ui-monospace, Consolas, monospace; letter-spacing: .2em; }
+  .sol td { font-family: ui-monospace, Consolas, monospace; }
+  /* Aufwertung: Leitersprossen mit Relief */
+  .ladder .w { background: linear-gradient(180deg, var(--panel), var(--cell)); box-shadow: 0 2px 4px rgba(0, 0, 0, .08); animation: uPop .3s; }
+  .ladder .w.goal { box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 30%, transparent); }
+  .ladder .chg { color: var(--accent); text-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent); }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 5 Min), 2. Spielstärke (Länge der Leitern).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in wortleiter.txt. -->
+{{levels:kürzester Weg 2 Schritte|3 Schritte|4 Schritte|5 Schritte|6 Schritte}}
+{{limit:5}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (kürzester Weg 3 Schritte)}}
+@@rules
+        <li>Verwandle das <b>Startwort</b> Schritt für Schritt in das <b>Zielwort</b>: In jedem Schritt änderst du genau einen Buchstaben,
+          und es muss wieder ein Wort entstehen. Beispiel: HAUS → MAUS → MAUL.</li>
+        <li>Es zählen nur Wörter aus der eingebauten Liste (Grundformen mit 4 Buchstaben).</li>
+        <li>Drei Leitern nacheinander. Punkte je Leiter: 100 plus 20 je Schritt des kürzesten Weges, minus 15 für jeden Umweg-Schritt (mindestens 30).
+          „Aufgeben“ zeigt den kürzesten Weg, gibt aber 0 Punkte.</li>
+        <li>Wer die meisten Punkte hat, gewinnt; bei Gleichstand die kürzere Zeit.</li>
+@@game
+    <!-- Kopf mit Uhr, Leiternummer und Punkten; darunter die Leiter, Eingabe und Knöpfe. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Leiter <b id="num">1</b> · Punkte <b id="pts">0</b></div>
+      </div>
+      <div class="ladder" id="ladder"></div>
+      <form class="entry" id="entry" autocomplete="off">
+        <input id="guess" type="text" maxlength="4" aria-label="Nächstes Wort" autocapitalize="characters">
+        <button class="primary" type="submit">Weiter</button>
+      </form>
+      <p class="err" id="msg"></p>
+      <div class="row"><button id="backBtn">Schritt zurück</button><button id="giveBtn">Aufgeben</button></div>
+    </div>
+@@js
+{{include:words.js}}
+
+/* ===== Wortleiter: Logik ===== */
+// Alle Wörter mit 4 Buchstaben aus src/data/woerter.txt (beim Bauen eingebettet).
+const WORDS = parseWordList({{text:woerter.txt}}).filter((w) => w.length === 4);
+const WORD_SET = new Set(WORDS);
+const LEVELS = { 1: 2, 2: 3, 3: 4, 4: 5, 5: 6 };      // Länge des kürzesten Weges
+const LADDERS = 3;
+
+// Nachbarn jedes Wortes (ein Buchstabe anders), einmal berechnet.
+const NEIGHBORS = new Map(WORDS.map((w) => [w, WORDS.filter((x) => oneApart(w, x))]));
+
+// Kürzester Weg von a nach b (Breitensuche); liefert die Wortfolge oder null.
+function shortestPath(a, b) {
+  const prev = new Map([[a, null]]), q = [a];
+  while (q.length) {
+    const w = q.shift();
+    if (w === b) break;
+    for (const x of NEIGHBORS.get(w)) if (!prev.has(x)) { prev.set(x, w); q.push(x); }
+  }
+  if (!prev.has(b)) return null;
+  const path = [];
+  for (let w = b; w; w = prev.get(w)) path.unshift(w);
+  return path;
+}
+
+/* Drei Leitern: zufälliges Startwort, dann per Breitensuche alle Wörter im Abstand d (Spielstärke)
+   suchen und eines davon als Ziel nehmen. Gibt es keines, wird ein anderes Startwort probiert;
+   zur Not ein kürzerer Abstand. Gleiches Codewort → gleiche Leitern für alle. */
+function generate(word, level) {
+  const rnd = seeded("wortleiter", word, level), out = [], used = new Set();
+  for (let want = LEVELS[level]; out.length < LADDERS && want >= 2; ) {
+    let found = false;
+    for (const start of shuffle(WORDS.slice(), rnd)) {
+      if (used.has(start) || !NEIGHBORS.get(start).length) continue;
+      const dist = new Map([[start, 0]]), q = [start];
+      while (q.length) { const w = q.shift(); for (const x of NEIGHBORS.get(w)) if (!dist.has(x)) { dist.set(x, dist.get(w) + 1); q.push(x); } }
+      const goals = [...dist].filter(([w, d]) => d === want && !used.has(w)).map(([w]) => w);
+      if (!goals.length) continue;
+      const goal = goals[randInt(rnd, goals.length)];
+      out.push({ start, goal, best: shortestPath(start, goal) });
+      used.add(start); used.add(goal);
+      found = true;
+      break;
+    }
+    if (!found) want--;
+    if (out.length === LADDERS) break;
+  }
+  return out;
+}
+
+// Punkte für eine geschaffte Leiter mit steps Schritten; opt = Schritte des kürzesten Weges.
+function ladderPoints(steps, opt) { return Math.max(30, 100 + 20 * opt - 15 * (steps - opt)); }
+
+const GAME = {
+  id: "wortleiter",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 5) return null;
+    const level = parseLevel(f[0]), limit = parseLimit(f[1]), points = parseCount(f[2], "Punkte"), got = parseRatio(f[3], "Leitern"), tenths = parseTenths(f[4]);
+    return level && limit !== null && points !== null && got && tenths !== null ? { level, limit, points, got: got[0], total: got[1], tenths } : null;
+  },
+  group: (r) => levelText(r.level) + " · " + limitText(r.limit),
+  compare: (a, b) => (b.points - a.points) || (a.tenths - b.tenths),
+  columns: ["Punkte", "Leitern", "Zeit"],
+  cells: (r) => [String(r.points), r.got + "/" + r.total, fmtTenths(r.tenths)],
+};
+
+/* ===== Wortleiter: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // ladders: die drei Aufgaben; idx: aktuelle Leiter; chain: bisherige Wörter (ab Startwort);
+  // results: je Leiter { ok, steps, chain }; busy: kurze Pause nach einer Leiter.
+  let ladders = [], idx = 0, chain = [], results = [], points = 0, clk = null, playing = false, busy = false;
+
+  UI.start((p) => {
+    ladders = generate(p.word, p.level);
+    idx = 0; results = []; points = 0;
+    $("pts").textContent = "0";
+    $("meta").textContent = levelText(p.level) + " · " + limitText(p.limit);
+    playing = true;
+    startLadder();
+    clk = UI.clock($("clock"), p.limit, () => end());
+  });
+
+  function startLadder() {
+    chain = [ladders[idx].start]; busy = false;
+    $("num").textContent = idx + 1 + "/" + ladders.length;
+    $("msg").textContent = "";
+    draw();
+    $("guess").value = ""; $("guess").focus();
+  }
+
+  // Wort als Buchstaben; die Stelle, die sich gegenüber prev geändert hat, hervorheben.
+  function wordEl(w, prev, cls) {
+    const d = el("div", "w " + cls);
+    [...w].forEach((ch, i) => d.appendChild(el("span", prev && prev[i] !== ch ? "chg" : "", ch)));
+    return d;
+  }
+
+  function draw() {
+    const box = $("ladder"), L = ladders[idx];
+    box.replaceChildren(wordEl(chain[0], null, "start"));
+    chain.slice(1).forEach((w, i) => box.appendChild(wordEl(w, chain[i], "")));
+    if (chain[chain.length - 1] !== L.goal) box.append(el("div", "dots", "⋮"), wordEl(L.goal, null, "goal"));
+  }
+
+  // Eingabe prüfen: 4 Buchstaben, bekanntes Wort, genau ein Buchstabe anders als das letzte, noch nicht benutzt.
+  $("entry").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    if (!playing || busy) return;
+    const w = $("guess").value.trim().toUpperCase().replace(/ß/g, "SS"), last = chain[chain.length - 1];
+    const msg = (t) => { if (t) SFX.play("bad"); $("msg").textContent = t; };
+    if (w.length !== 4) return msg("Bitte ein Wort mit 4 Buchstaben.");
+    if (!oneApart(w, last)) return msg("Genau ein Buchstabe muss sich gegenüber " + last + " ändern.");
+    if (!WORD_SET.has(w)) return msg("„" + w + "“ steht nicht in der Wortliste.");
+    if (chain.includes(w)) return msg("„" + w + "“ hattest du schon.");
+    msg("");
+    chain.push(w);
+    SFX.play("pop", 0.9 + 0.1 * chain.length);
+    $("guess").value = "";
+    draw();
+    if (w === ladders[idx].goal) finishLadder(true);
+  });
+
+  $("backBtn").addEventListener("click", () => { if (playing && !busy && chain.length > 1) { chain.pop(); draw(); $("guess").focus(); } });
+  $("giveBtn").addEventListener("click", () => { if (playing && !busy) finishLadder(false); });
+
+  // Leiter abschließen: Punkte gutschreiben bzw. kürzesten Weg zeigen; nach kurzer Pause die nächste.
+  function finishLadder(ok) {
+    busy = true;
+    const L = ladders[idx], steps = chain.length - 1, opt = L.best.length - 1;
+    results.push({ ok, steps, chain: chain.slice() });
+    SFX.play(ok ? "level" : "lose");
+    if (ok) { points += ladderPoints(steps, opt); $("pts").textContent = points; $("msg").textContent = "Geschafft in " + steps + " Schritten!"; }
+    else { chain = L.best.slice(); draw(); $("msg").textContent = "Kürzester Weg: " + L.best.join(" → "); }
+    setTimeout(() => { if (!playing) return; if (++idx < ladders.length) startLadder(); else end(); }, ok ? 1200 : 2600);
+  }
+
+  // Spielende: Tabelle mit allen Leitern, eigenem Weg und kürzestem Weg.
+  function end() {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player, got = results.filter((r) => r.ok).length;
+    const tbl = el("table", "sol"), head = el("tr");
+    for (const h of ["Aufgabe", "Dein Weg", "Kürzester Weg"]) head.appendChild(el("th", "", h));
+    tbl.appendChild(el("thead")).appendChild(head);
+    const body = tbl.appendChild(el("tbody"));
+    ladders.forEach((L, i) => {
+      const r = results[i], tr = body.appendChild(el("tr"));
+      tr.appendChild(el("td", "", L.start + " → " + L.goal));
+      tr.appendChild(el("td", r && r.ok ? "ok" : "bad", r && r.ok ? r.chain.join(" → ") : "–"));
+      tr.appendChild(el("td", "", L.best.join(" → ")));
+    });
+    UI.finish({
+      title: points + " Punkte!",
+      ok: got === ladders.length,
+      text: got + " von " + ladders.length + " Leitern geschafft in " + fmtTenths(t) + ". Deine Ergebniszeile:",
+      fields: [levelText(p.level), limitText(p.limit), points + " Punkte", got + "/" + ladders.length + " Leitern", fmtTenths(t)],
+      extra: UI.solution("Lösungen", "", tbl),
+      delay: 300,
+    });
+  }
+})();

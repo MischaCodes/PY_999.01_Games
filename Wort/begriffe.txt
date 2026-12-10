@@ -1,0 +1,42 @@
+Begriffe raten – Ein Ratespiel.
+Genre: Wort
+Datei: Wort/begriffe.html
+
+Codewort
+  Alle Zeichen erlaubt (z. B. „K@f-2!fe#5e“); gezählt werden nur Buchstaben a–z und Ziffern,
+  alle anderen Zeichen (auch Leerzeichen, Umlaute, ß) fallen weg. Groß- und Kleinschreibung ist egal.
+  Gleiches Codewort = gleiches Spiel für alle, also für jede Runde ein neues Wort nehmen.
+  Die Ziffern legen die Einstellungen fest. Sie dürfen irgendwo im Wort stehen
+  und werden der Reihe nach gelesen:
+
+  1. Ziffer: Zeitlimit in Minuten
+       0 = ohne Zeitlimit
+       1–9 = so viele Minuten
+       ohne Ziffer: 5 Minuten
+  2. Ziffer: ohne Bedeutung
+       (dieses Spiel hat keine Spielstärke; trotzdem eine Ziffer setzen)
+  3. Ziffer: Satz
+       0 = Standard-Begriffe
+       1 = eigene Begriffe aus src/data/begriffe_eigene.txt
+       ohne Ziffer: Standard
+  4. Ziffer und folgende: Anzahl
+       ohne Ziffern: 5
+
+Beispiel
+  Kaf8fe0e010 = Zeitlimit 8 Minuten, 10 Standard-Begriffe (die 0 an 2. Stelle ist nur Platzhalter)
+
+Dauerbetrieb
+  Aufruf mit „?dauer“, z. B. begriffe.html?dauer – nach dem Ergebnis führt der Knopf
+  „Nächstes Spiel“ zurück zur Startseite (Name geleert, Codewort bleibt).
+  Ohne „?dauer“ endet das Spiel wie gewohnt mit dem Ergebnis.
+
+Aufruf aus dem Terminal (im Projektordner P999.01_Games)
+  Windows und Linux mit Python (unter Linux python3 statt py):
+    py start.py begriffe
+    py start.py begriffe --dauer
+  Linux mit Bash, im Standardbrowser öffnen:
+    xdg-open Wort/begriffe.html
+  Linux mit Bash, Dauerbetrieb (xdg-open kennt kein „?dauer“, darum den Browser direkt mit file://-Adresse):
+    firefox "file://$PWD/Wort/begriffe.html?dauer"
+  (google-chrome stürzt unter Ubuntu 26.04/GNOME 50 beim Start ab – fehlende GNOME-Einstellung
+  „antialiasing“ –, unabhängig vom Spiel; darum hier Firefox.)

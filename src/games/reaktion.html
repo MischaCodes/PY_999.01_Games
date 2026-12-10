@@ -1,0 +1,173 @@
+@@title Reaktionsfänger
+@@sub Ein Reaktionsspiel.
+@@genre Reaktion
+@@css
+  /* Spielfläche (.arena, 4:3) mit dem runden Ziel (.target), das per left/top in Prozent platziert wird.
+     .miss: kurzer roter Rand bei einem Fehlklick; .pop: Ziel springt beim Erscheinen auf;
+     .countdown: großer Countdown 3-2-1 vor dem Start. */
+  .arena { position: relative; aspect-ratio: 4 / 3; border-radius: 10px; background: var(--well); border: 1px solid var(--line);
+    overflow: hidden; touch-action: manipulation; user-select: none; -webkit-user-select: none; cursor: crosshair; }
+  .arena.miss { animation: miss .25s; }
+  @keyframes miss { from { box-shadow: inset 0 0 0 4px var(--bad); } to { box-shadow: inset 0 0 0 4px transparent; } }
+  .target { position: absolute; width: clamp(40px, 12%, 64px); aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%;
+    padding: 0; border: 4px solid var(--accent-ink); background: var(--accent); box-shadow: 0 0 0 3px var(--accent); }
+  .target.pop { animation: pop .12s ease-out; }
+  @keyframes pop { from { transform: translate(-50%, -50%) scale(.4); } }
+  .countdown { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font: 700 3.5rem/1 ui-monospace, Consolas, monospace; color: var(--muted); }
+  /* Aufwertung: Zielscheibe mit Ringen, Arena mit Verlauf */
+  .arena { background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--accent) 8%, var(--cell)), var(--well));
+    box-shadow: inset 0 2px 12px rgba(0, 0, 0, .08); }
+  .target { border: none; background: radial-gradient(circle, #fff 0 14%, var(--bad) 15% 32%, #fff 33% 50%, var(--bad) 51% 68%, #fff 69% 84%, var(--bad) 85%);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .3), 0 0 0 3px rgba(255, 255, 255, .6); }
+@@setup
+<!-- Ziffern im Codewort: 1. Platzhalter (kein Zeitlimit), 2. Spielstärke (Anzahl und Sichtdauer der Ziele).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in reaktion.txt. -->
+{{levels:25 Ziele · 1,4 s sichtbar|30 Ziele · 1,1 s sichtbar|35 Ziele · 0,85 s sichtbar|40 Ziele · 0,7 s sichtbar|45 Ziele · 0,6 s sichtbar}}
+{{example:Kaf0fe2e|Stärke 2 (30 Ziele · 1,1 s sichtbar) (die 0 vorne ist nur Platzhalter)}}
+@@rules
+        <li>Nacheinander tauchen Ziele auf. Triff sie, bevor sie wieder verschwinden – je schneller, desto mehr Punkte (10 bis 100).</li>
+        <li>Ein Klick daneben kostet 20 Punkte.</li>
+        <li>Die Runde dauert etwa eine Minute; ein Zeitlimit gibt es nicht. Wer die meisten Punkte hat, gewinnt.</li>
+@@game
+    <!-- Kopf mit Punkten, Zielnummer und Treffern; darunter die Spielfläche mit Countdown und Ziel. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta"><span id="meta"></span><br>Ziel <b id="count">0</b> · Treffer <b id="hits">0</b></div>
+      </div>
+      <div class="arena" id="arena">
+        <div class="countdown" id="countdown"></div>
+        <button class="target" id="target" aria-label="Ziel" hidden></button>
+      </div>
+    </div>
+@@js
+/* ===== Reaktionsfänger: Logik ===== */
+// Spielstärke → Anzahl der Ziele und wie lange jedes sichtbar bleibt (ms).
+const LEVELS = { 1: { count: 25, show: 1400 }, 2: { count: 30, show: 1100 }, 3: { count: 35, show: 850 },
+                 4: { count: 40, show: 700 }, 5: { count: 45, show: 600 } };
+// Abzug für einen Klick daneben.
+const MISS_PENALTY = 20;
+
+// Ort und Wartezeit jedes Ziels; neue Ziele nicht direkt neben dem vorigen.
+// x/y in Prozent der Fläche (mit Rand); gap: Pause vor dem Ziel (350–1050 ms).
+// Gleiches Codewort → gleiche Ziele in gleichem Takt für alle.
+function generate(word, level) {
+  const { count, show } = LEVELS[level], rnd = seeded("reaktion", word, level);
+  const list = [];
+  let px = 50, py = 50;
+  for (let i = 0; i < count; i++) {
+    let x, y;
+    do { x = 8 + rnd() * 84; y = 10 + rnd() * 80; } while (Math.hypot(x - px, (y - py) * 0.75) < 22);
+    list.push({ x, y, gap: 350 + Math.round(rnd() * 700) });
+    px = x; py = y;
+  }
+  return { show, list };
+}
+
+// Punkte für einen Treffer: 100 bei sofortigem Klick, linear weniger bis 10 kurz vor dem Verschwinden.
+function hitPoints(ms, show) { return Math.max(10, Math.round(100 * (1 - ms / show))); }
+
+/* Beschreibung für common.js. Ergebniszeile: Stärke | n Punkte | x/y Treffer | Ø n ms.
+   Rangliste: mehr Punkte zuerst, dann mehr Treffer, dann schnellere Reaktion. */
+const GAME = {
+  id: "reaktion",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 4) return null;
+    const level = parseLevel(f[0]), points = parseCount(f[1], "Punkte"), hits = parseRatio(f[2], "Treffer");
+    const avg = /^Ø (\d+) ms$/.exec(f[3]);
+    return level && points !== null && hits && avg ? { level, points, hits: hits[0], total: hits[1], avg: Number(avg[1]) } : null;
+  },
+  group: (r) => levelText(r.level),
+  compare: (a, b) => (b.points - a.points) || (b.hits - a.hits) || (a.avg - b.avg),
+  columns: ["Punkte", "Treffer", "Ø Reaktion"],
+  cells: (r) => [String(r.points), r.hits + "/" + r.total, r.avg + " ms"],
+};
+
+/* ===== Reaktionsfänger: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  const target = $("target"), arena = $("arena");
+  // run: Zustand der Runde (Ziele, aktuelles Ziel i, Punkte, Treffer, Summe der Reaktionszeiten …);
+  // timer: der nächste geplante Schritt (Erscheinen oder Verschwinden).
+  let run = null, playing = false, timer = 0;
+
+  // Start: Ziele erzeugen, Countdown 3-2-1, dann erstes Ziel.
+  UI.start((p) => {
+    const g = generate(p.word, p.level);
+    run = { ...g, i: 0, points: 0, hits: 0, sumMs: 0, shownAt: 0, visible: false };
+    $("meta").textContent = levelText(p.level);
+    $("score").textContent = "0"; $("hits").textContent = "0"; $("count").textContent = "0/" + g.list.length;
+    target.hidden = true;
+    let n = 3;
+    const cd = $("countdown");
+    cd.textContent = n;
+    const step = () => {
+      if (--n > 0) { cd.textContent = n; SFX.play("tick", 0.6); timer = setTimeout(step, 700); return; }
+      SFX.play("start");
+      cd.textContent = "";
+      playing = true;
+      next();
+    };
+    timer = setTimeout(step, 700);
+  });
+
+  // Nächstes Ziel nach seiner Pause zeigen – oder Spielende, wenn alle durch sind.
+  function next() {
+    if (run.i >= run.list.length) return end();
+    timer = setTimeout(appear, run.list[run.i].gap);
+  }
+
+  // Ziel anzeigen (Animation neu starten über offsetWidth) und sein Verschwinden planen.
+  function appear() {
+    const t = run.list[run.i];
+    target.style.left = t.x + "%"; target.style.top = t.y + "%";
+    target.hidden = false;
+    target.classList.remove("pop"); void target.offsetWidth; target.classList.add("pop");
+    run.visible = true;
+    run.shownAt = performance.now();
+    $("count").textContent = run.i + 1 + "/" + run.list.length;
+    timer = setTimeout(expire, run.show);
+  }
+
+  // Ziel ausblenden und zum nächsten weiterzählen; expire: Ziel ist ungetroffen abgelaufen.
+  function hide() { target.hidden = true; run.visible = false; run.i++; }
+  function expire() { hide(); next(); }
+
+  // Treffer: Reaktionszeit messen, Punkte gutschreiben, nächstes Ziel planen.
+  // stopPropagation, damit der Klick nicht zusätzlich als Fehlklick auf der Fläche zählt.
+  target.addEventListener("pointerdown", (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    if (!playing || !run.visible) return;
+    clearTimeout(timer);
+    const ms = Math.min(performance.now() - run.shownAt, run.show);
+    run.points += hitPoints(ms, run.show);
+    run.hits++; run.sumMs += ms;
+    SFX.play("hit", 0.8 + 0.6 * (1 - ms / run.show));
+    $("score").textContent = run.points; $("hits").textContent = run.hits;
+    hide();
+    next();
+  });
+
+  // Fehlklick auf die Fläche: Punktabzug (nie unter 0) und roter Rand.
+  arena.addEventListener("pointerdown", (ev) => {
+    if (!playing || ev.target === target) return;
+    run.points = Math.max(0, run.points - MISS_PENALTY);
+    $("score").textContent = run.points;
+    arena.classList.remove("miss"); void arena.offsetWidth; arena.classList.add("miss");
+    SFX.play("bad");
+  });
+
+  // Spielende: durchschnittliche Reaktionszeit der Treffer berechnen, Ergebnis zeigen.
+  function end() {
+    playing = false;
+    const p = UI.player, avg = run.hits ? Math.round(run.sumMs / run.hits) : 0;
+    UI.finish({
+      title: run.points + " Punkte!",
+      text: run.hits + " von " + run.list.length + " Zielen getroffen, im Schnitt nach " + avg + " ms. Deine Ergebniszeile:",
+      fields: [levelText(p.level), run.points + " Punkte", run.hits + "/" + run.list.length + " Treffer", "Ø " + avg + " ms"],
+      delay: 500,
+    });
+  }
+})();

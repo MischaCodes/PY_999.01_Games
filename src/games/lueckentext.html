@@ -1,0 +1,206 @@
+@@title Lückentext
+@@sub Ein Sprichwort-Rätsel.
+@@genre Wort
+@@css
+  /* Sprichwort als Fließtext; jede Lücke ist ein Eingabefeld mit fester Breite je Buchstabe.
+     .ok = richtig ergänzt (gesperrt, grün), .bad = kurz rot nach einem falschen Versuch, .given = aufgedeckt. */
+  .proverb { font-size: 1.2rem; line-height: 2.4; margin: 6px 0 4px; }
+  .proverb input.gap { display: inline-block; width: auto; padding: 2px 6px; margin: 0 2px; font: 600 1.05rem ui-monospace, Consolas, monospace;
+    letter-spacing: .12em; text-transform: uppercase; border-radius: 6px; vertical-align: baseline; }
+  .proverb input.gap.ok { border-color: var(--ok); color: var(--ok); background: var(--panel); }
+  .proverb input.gap.bad { animation: bad .5s; }
+  @keyframes bad { from { border-color: var(--bad); box-shadow: 0 0 0 2px var(--bad); } }
+  .gain { font-weight: 700; min-height: 1.5em; margin: 8px 0 0; }
+  /* Aufwertung: Lücken wie Schreibfelder, richtige leuchten grün */
+  .proverb input.gap { background: color-mix(in srgb, var(--accent) 6%, var(--cell)); border: none; border-bottom: 2px solid var(--accent); border-radius: 6px 6px 0 0; }
+  .proverb input.gap.ok { border: none; border-bottom: 2px solid var(--ok); background: color-mix(in srgb, var(--ok) 12%, var(--panel));
+    box-shadow: 0 0 10px color-mix(in srgb, var(--ok) 30%, transparent); animation: uPop .35s; }
+  .proverb { font-family: Georgia, "Times New Roman", serif; font-style: italic; }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 4 Min), 2. Spielstärke (Zahl der Lücken, Anfangsbuchstabe).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in lueckentext.txt. -->
+{{levels:1 Lücke · Anfangsbuchstabe steht da|2 Lücken · Anfangsbuchstabe|2 Lücken|3 Lücken|4 Lücken}}
+{{limit:4}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (2 Lücken mit Anfangsbuchstaben)}}
+@@rules
+        <li>In jedem <b>Sprichwort</b> fehlen Wörter. Die Kästchen zeigen, wie viele Buchstaben fehlen. Tippe die Wörter ein und drücke „Prüfen“ (oder <kbd>Enter</kbd>).</li>
+        <li>Je Lücke gibt es 100 Punkte. „Buchstabe“ deckt in der Lücke mit dem Cursor einen weiteren Buchstaben auf und kostet 20 Punkte dieser Lücke; jeder falsche Versuch kostet 10. Eine Lücke bringt aber immer mindestens 20.</li>
+        <li>„Weiter“ gibt das Sprichwort auf (offene Lücken: 0 Punkte). Sechs Sprichwörter je Runde; Groß- und Kleinschreibung ist egal, statt ä, ö, ü, ß geht auch ae, oe, ue, ss.</li>
+        <li>Wer die meisten Punkte hat, gewinnt; bei Gleichstand die kürzere Zeit.</li>
+@@game
+    <!-- Kopf mit Uhr, Sprichwortnummer und Punkten; darunter das Sprichwort mit Lücken (per JS) und die Knöpfe. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Sprichwort <b id="num">1</b> · Punkte <b id="pts">0</b></div>
+      </div>
+      <p class="proverb" id="proverb"></p>
+      <div class="row"><button class="primary" id="checkBtn">Prüfen</button><button id="hintBtn">Buchstabe</button><button id="skipBtn">Weiter</button></div>
+      <p class="gain" id="gain"></p>
+    </div>
+@@js
+/* ===== Lückentext: Logik ===== */
+const PROVERBS = {{text:sprichwoerter.txt}}.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+// Spielstärke → Zahl der Lücken und ob der Anfangsbuchstabe schon dasteht.
+const LEVELS = { 1: { gaps: 1, first: true }, 2: { gaps: 2, first: true }, 3: { gaps: 2, first: false }, 4: { gaps: 3, first: false }, 5: { gaps: 4, first: false } };
+const ROUNDS = 6, GAP_POINTS = 100, HINT_COST = 20, WRONG_COST = 10, MIN_POINTS = 20;
+
+// Vergleichsform eines Wortes: Großbuchstaben, Umlaute und ß ausgeschrieben (ÄPFEL = AEPFEL).
+function fold(s) { return s.trim().toUpperCase().replace(/Ä/g, "AE").replace(/Ö/g, "OE").replace(/Ü/g, "UE").replace(/ß/g, "SS"); }
+
+// Sprichwort in Teile zerlegen: Wörter (Buchstaben) und alles dazwischen (Leerzeichen, Satzzeichen).
+function tokens(text) { return text.match(/[A-Za-zÄÖÜäöüß]+|[^A-Za-zÄÖÜäöüß]+/g); }
+
+/* Runde aus dem Codewort: sechs verschiedene Sprichwörter; je Sprichwort so viele Lücken wie die Stärke
+   vorgibt (höchstens so viele, wie es Wörter mit mindestens 4 Buchstaben hat). Gleiches Codewort → gleiche Lücken. */
+function generate(word, level) {
+  const { gaps } = LEVELS[level], rnd = seeded("lueckentext", word, level);
+  return shuffle(PROVERBS.slice(), rnd).slice(0, ROUNDS).map((text) => {
+    const parts = tokens(text), cand = parts.map((t, i) => i).filter((i) => /^[A-Za-zÄÖÜäöüß]{4,}$/.test(parts[i]));
+    const holes = shuffle(cand, rnd).slice(0, gaps).sort((a, b) => a - b);
+    return { text, parts, holes };
+  });
+}
+
+// Punkte einer Lücke: 100 minus Abzüge für aufgedeckte Buchstaben und Fehlversuche, nie unter 20.
+function gapPoints(hints, wrong) { return Math.max(MIN_POINTS, GAP_POINTS - HINT_COST * hints - WRONG_COST * wrong); }
+
+/* Beschreibung für common.js. Ergebniszeile: Stärke | Limit | n Punkte | x/y Lücken | Zeit.
+   Rangliste: mehr Punkte zuerst, dann kürzere Zeit. */
+const GAME = {
+  id: "lueckentext",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 5) return null;
+    const level = parseLevel(f[0]), limit = parseLimit(f[1]), points = parseCount(f[2], "Punkte"), ok = parseRatio(f[3], "Lücken"), tenths = parseTenths(f[4]);
+    return level && limit !== null && points !== null && ok && tenths !== null ? { level, limit, points, right: ok[0], total: ok[1], tenths } : null;
+  },
+  group: (r) => levelText(r.level) + " · " + limitText(r.limit),
+  compare: (a, b) => (b.points - a.points) || (a.tenths - b.tenths),
+  columns: ["Punkte", "Lücken", "Zeit"],
+  cells: (r) => [String(r.points), r.right + "/" + r.total, fmtTenths(r.tenths)],
+};
+
+/* ===== Lückentext: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // rounds: Sprichwörter; idx: aktuelles; gaps: je Lücke { input, answer, given (aufgedeckte Buchstaben), hints, wrong, done };
+  // filled: richtig ergänzte Lücken; lastGap: zuletzt gewählte Lücke; busy: Pause vor dem nächsten Sprichwort.
+  let cfg = null, rounds = [], idx = 0, gaps = [], points = 0, filled = 0, clk = null, playing = false, busy = false, lastGap = 0;
+
+  UI.start((p) => {
+    cfg = LEVELS[p.level];
+    rounds = generate(p.word, p.level);
+    idx = 0; points = 0; filled = 0;
+    $("pts").textContent = "0";
+    $("meta").textContent = levelText(p.level) + " · " + limitText(p.limit);
+    playing = true;
+    showRound();
+    clk = UI.clock($("clock"), p.limit, () => end());
+  });
+
+  // Sprichwort mit Eingabefeldern an den Lücken aufbauen.
+  function showRound() {
+    const R = rounds[idx];
+    busy = false; gaps = []; lastGap = 0;
+    $("num").textContent = idx + 1 + "/" + ROUNDS;
+    $("gain").textContent = "";
+    const box = $("proverb");
+    box.replaceChildren(...R.parts.map((t, i) => {
+      if (!R.holes.includes(i)) return document.createTextNode(t);
+      const inp = el("input", "gap");
+      inp.type = "text"; inp.maxLength = t.length + 2; inp.autocomplete = "off"; inp.spellcheck = false;
+      inp.style.width = "calc(" + (t.length * 1.12 + 1.2) + "ch + 14px)";
+      inp.setAttribute("aria-label", "Lücke mit " + t.length + " Buchstaben");
+      const g = { input: inp, answer: t, given: cfg.first ? 1 : 0, hints: 0, wrong: 0, done: false };
+      inp.placeholder = placeholder(g);
+      if (g.given) inp.value = t.slice(0, g.given);
+      inp.addEventListener("focus", () => (lastGap = gaps.indexOf(g)));
+      gaps.push(g);
+      return inp;
+    }));
+    $("hintBtn").disabled = false; $("checkBtn").disabled = false; $("skipBtn").disabled = false;
+    gaps[0].input.focus();
+  }
+
+  // Platzhalter: aufgedeckte Buchstaben, dann ein Strich je fehlendem Buchstaben.
+  function placeholder(g) { return g.answer.slice(0, g.given) + "_".repeat(g.answer.length - g.given); }
+
+  // Prüfen: jede ausgefüllte offene Lücke vergleichen; richtig → sperren und Punkte, falsch → Abzug.
+  function check() {
+    if (!playing || busy) return;
+    let gain = 0, bad = 0;
+    for (const g of gaps) {
+      if (g.done || !g.input.value.trim()) continue;
+      if (fold(g.input.value) === fold(g.answer)) {
+        g.done = true; g.input.value = g.answer; g.input.readOnly = true; g.input.className = "gap ok";
+        gain += gapPoints(g.hints, g.wrong); filled++;
+      } else {
+        g.wrong++; bad++;
+        g.input.classList.remove("bad"); void g.input.offsetWidth; g.input.classList.add("bad");
+      }
+    }
+    points += gain;
+    $("pts").textContent = points;
+    if (gain) SFX.play("coin"); else if (bad) SFX.play("bad");
+    $("gain").textContent = gain ? "+" + gain : bad ? "Noch nicht richtig" : "";
+    $("gain").className = "gain " + (gain ? "ok" : "bad");
+    const open = gaps.find((g) => !g.done);
+    if (!open) return next(1300);
+    open.input.focus();
+  }
+
+  // Einen Buchstaben in der zuletzt gewählten (oder ersten offenen) Lücke aufdecken.
+  $("hintBtn").addEventListener("click", () => {
+    if (!playing || busy) return;
+    const g = gaps[lastGap] && !gaps[lastGap].done ? gaps[lastGap] : gaps.find((x) => !x.done);
+    if (!g || g.given >= g.answer.length - 1) return;
+    g.given++; g.hints++;
+    g.input.placeholder = placeholder(g);
+    g.input.value = g.answer.slice(0, g.given);
+    g.input.focus();
+  });
+
+  // Weiter: Lösung zeigen, offene Lücken bringen nichts.
+  $("skipBtn").addEventListener("click", () => {
+    if (!playing || busy) return;
+    for (const g of gaps) if (!g.done) { g.input.value = g.answer; g.input.readOnly = true; g.input.className = "gap"; }
+    $("gain").textContent = "Aufgelöst"; $("gain").className = "gain bad";
+    next(1800);
+  });
+
+  $("checkBtn").addEventListener("click", check);
+  $("proverb").addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); check(); } });
+
+  function next(delay) {
+    busy = true;
+    $("hintBtn").disabled = true; $("checkBtn").disabled = true; $("skipBtn").disabled = true;
+    setTimeout(() => { if (!playing) return; if (++idx < ROUNDS) showRound(); else end(); }, delay);
+  }
+
+  // Spielende: alle Sprichwörter mit den gesuchten Wörtern.
+  function end() {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player, done = Math.min(idx + 1, ROUNDS);
+    const tbl = el("table", "sol"), head = el("tr");
+    for (const h of ["Sprichwort", "Gesucht"]) head.appendChild(el("th", "", h));
+    tbl.appendChild(el("thead")).appendChild(head);
+    const body = tbl.appendChild(el("tbody"));
+    for (const R of rounds) {
+      const tr = body.appendChild(el("tr"));
+      tr.appendChild(el("td", "", R.text));
+      tr.appendChild(el("td", "", R.holes.map((i) => R.parts[i]).join(", ")));
+    }
+    // Bei abgelaufener Zeit zählen auch die Lücken der noch nicht gezeigten Sprichwörter als offen.
+    const all = rounds.reduce((s, R) => s + R.holes.length, 0);
+    UI.finish({
+      title: points + " Punkte!",
+      ok: idx >= ROUNDS,
+      text: (idx < ROUNDS ? "Zeit abgelaufen. " : "") + filled + " von " + all + " Lücken gefüllt, " + done + " Sprichwörter gesehen. Deine Ergebniszeile:",
+      fields: [levelText(p.level), limitText(p.limit), points + " Punkte", filled + "/" + all + " Lücken", fmtTenths(t)],
+      extra: UI.solution("Alle Sprichwörter", "", tbl),
+      delay: 300,
+    });
+  }
+})();

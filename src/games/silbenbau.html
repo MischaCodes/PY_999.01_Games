@@ -1,0 +1,207 @@
+@@title Silbenbau
+@@sub Ein Wortbau-Spiel mit Silben.
+@@genre Wort
+@@css
+  /* Oben das Wort im Bau, darunter der Haufen Silben als Kacheln (.used = schon im Wort, .gone = verbaut).
+     .found: Liste der gefundenen Wörter dieser Runde. */
+  .build { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px 10px; border-radius: 10px;
+    background: var(--cell); border: 1px dashed var(--line); font: 700 1.3rem ui-monospace, Consolas, monospace; letter-spacing: .05em; }
+  .build .w { flex: 1; word-break: break-all; }
+  .build.bad { animation: bad .45s; }
+  @keyframes bad { from { border-color: var(--bad); box-shadow: 0 0 0 2px var(--bad); } }
+  .build.ok { border-color: var(--ok); color: var(--ok); }
+  .tiles { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 14px 0 6px; min-height: 50px; }
+  .tiles button { min-width: 64px; padding: 10px 12px; font: 700 1.05rem ui-monospace, Consolas, monospace; touch-action: manipulation; }
+  .tiles button.used { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .tiles button.gone { visibility: hidden; }
+  .found { color: var(--muted); font-size: .9rem; min-height: 1.4em; margin: 6px 0 0; }
+  .found b { color: var(--ok); }
+  .gain { font-weight: 700; min-height: 1.5em; margin: 6px 0 0; }
+  /* Aufwertung: Silben als Spielsteine, Bauzeile mit Leuchten */
+  .tiles button { background: linear-gradient(180deg, #fff6dc, #f0dca8); color: #3a2a10; border-color: #d8c08a;
+    box-shadow: inset 0 -4px 0 rgba(120, 80, 20, .25), 0 3px 6px rgba(0, 0, 0, .15); }
+  .tiles button.used { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-ink); border-color: transparent; transform: translateY(2px); }
+  .build { border-style: solid; box-shadow: inset 0 2px 6px rgba(0, 0, 0, .06); }
+  .build.ok { box-shadow: 0 0 14px color-mix(in srgb, var(--ok) 35%, transparent); }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (Wörter je Runde, Silbenzahl).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in silbenbau.txt. -->
+{{levels:3 Wörter je Runde · nur 2 Silben|4 Wörter · nur 2 Silben|5 Wörter · bis 4 Silben|6 Wörter · bis 4 Silben|7 Wörter · bis 4 Silben}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (4 Wörter je Runde mit 2 Silben)}}
+@@rules
+        <li>Jede Runde liegt ein Haufen <b>Silben</b> bereit. Tippe Silben der Reihe nach an und baue daraus ein Wort, dann „Prüfen“.</li>
+        <li>Jedes Wort aus der Wortliste zählt: 20 Punkte je Silbe. Seine Silben sind danach verbaut. Ein falsches Wort kostet nichts – „Leeren“ und neu anfangen.</li>
+        <li>Sind alle Silben verbaut, gibt es 50 Punkte extra und eine neue Runde. „Neue Silben“ überspringt den Rest der Runde.</li>
+        <li>Höchstens acht Runden. Wer die meisten Punkte hat, gewinnt; bei Gleichstand die kürzere Zeit.</li>
+@@game
+    <!-- Kopf mit Uhr, Runde und Punkten; darunter das Wort im Bau, die Silben (per JS) und die Knöpfe. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Runde <b id="num">1</b> · Wörter <b id="words">0</b></div>
+      </div>
+      <div class="score" id="pts">0</div>
+      <div class="build" id="build"><span class="w" id="w"></span></div>
+      <div class="tiles" id="tiles"></div>
+      <div class="row"><button class="primary" id="checkBtn">Prüfen</button><button id="backBtn">⌫ Silbe</button>
+        <button id="clearBtn">Leeren</button><button id="skipBtn">Neue Silben</button></div>
+      <p class="gain" id="gain"></p>
+      <p class="found" id="found"></p>
+    </div>
+@@js
+/* ===== Silbenbau: Logik ===== */
+// Wörter aus src/data/silben.txt (beim Bauen eingebettet): [{ word, syl: [Silbe, …] }, …].
+function parseSyllables(text) {
+  const out = [], seen = new Set();
+  for (const line of text.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")))
+    for (const w of line.split(/[\s,]+/)) {
+      const syl = w.toUpperCase().split("-").filter(Boolean), word = syl.join("");
+      if (syl.length >= 2 && !seen.has(word)) { seen.add(word); out.push({ word, syl }); }
+    }
+  return out;
+}
+const WORDS = parseSyllables({{text:silben.txt}}), DICT = new Set(WORDS.map((w) => w.word));
+// Spielstärke → Wörter je Runde und höchste Silbenzahl.
+const LEVELS = { 1: { k: 3, max: 2 }, 2: { k: 4, max: 2 }, 3: { k: 5, max: 4 }, 4: { k: 6, max: 4 }, 5: { k: 7, max: 4 } };
+const ROUNDS = 8, SYL_POINTS = 20, CLEAR_BONUS = 50;
+
+/* Runde r aus dem Codewort: k verschiedene Wörter (nicht aus früheren Runden), ihre Silben gemischt.
+   Gleiches Codewort → gleiche Silbenhaufen für alle. */
+function generate(word, level) {
+  const { k, max } = LEVELS[level], rnd = seeded("silbenbau", word, level);
+  const pool = shuffle(WORDS.filter((w) => w.syl.length <= max), rnd);
+  return Array.from({ length: ROUNDS }, (_, r) => {
+    const words = pool.slice(r * k, r * k + k);
+    return { words, tiles: shuffle(words.flatMap((w) => w.syl), rnd) };
+  }).filter((R) => R.words.length === k);
+}
+
+/* Beschreibung für common.js. Ergebniszeile: Stärke | Limit | n Punkte | n Wörter | Zeit.
+   Rangliste: mehr Punkte zuerst, dann kürzere Zeit. */
+const GAME = {
+  id: "silbenbau",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 5) return null;
+    const level = parseLevel(f[0]), limit = parseLimit(f[1]), points = parseCount(f[2], "Punkte"), words = parseCount(f[3], "Wörter"), tenths = parseTenths(f[4]);
+    return level && limit !== null && points !== null && words !== null && tenths !== null ? { level, limit, points, words, tenths } : null;
+  },
+  group: (r) => levelText(r.level) + " · " + limitText(r.limit),
+  compare: (a, b) => (b.points - a.points) || (a.tenths - b.tenths),
+  columns: ["Punkte", "Wörter", "Zeit"],
+  cells: (r) => [String(r.points), String(r.words), fmtTenths(r.tenths)],
+};
+
+/* ===== Silbenbau: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // rounds: Silbenhaufen; idx: aktuelle Runde; btns: Kacheln; gone: verbaute Kacheln; pick: Kacheln des Wortes im Bau;
+  // found: gefundene Wörter je Runde (für die Lösung); busy: Pause vor der nächsten Runde.
+  let rounds = [], idx = 0, btns = [], gone = new Set(), pick = [], found = [], points = 0, words = 0, clk = null, playing = false, busy = false;
+
+  UI.start((p) => {
+    rounds = generate(p.word, p.level);
+    idx = 0; points = 0; words = 0; found = [];
+    $("pts").textContent = "0"; $("words").textContent = "0";
+    $("meta").textContent = levelText(p.level) + " · " + limitText(p.limit);
+    playing = true;
+    showRound();
+    clk = UI.clock($("clock"), p.limit, () => end());
+  });
+
+  function showRound() {
+    const R = rounds[idx];
+    busy = false; gone = new Set(); pick = []; found.push([]);
+    $("num").textContent = idx + 1 + "/" + rounds.length;
+    $("gain").textContent = "";
+    btns = R.tiles.map((s, i) => { const b = el("button", "", s); b.addEventListener("click", () => tap(i)); return b; });
+    $("tiles").replaceChildren(...btns);
+    draw();
+  }
+
+  // Wort im Bau, Kachelzustände und die gefundenen Wörter der Runde anzeigen.
+  function draw() {
+    $("w").textContent = pick.map((i) => rounds[idx].tiles[i]).join("");
+    btns.forEach((b, i) => { b.className = gone.has(i) ? "gone" : pick.includes(i) ? "used" : ""; b.disabled = gone.has(i); });
+    const f = found[idx];
+    $("found").replaceChildren(...(f.length ? [document.createTextNode("Gefunden: "), el("b", "", f.join(", "))] : []));
+  }
+
+  // Kachel antippen: ans Wort hängen – oder, wenn sie schon drin ist, das Wort bis dorthin kürzen.
+  function tap(i) {
+    if (!playing || busy || gone.has(i)) return;
+    const k = pick.indexOf(i);
+    if (k >= 0) pick = pick.slice(0, k); else pick.push(i);
+    SFX.play(k >= 0 ? "drop" : "tap", 0.8 + 0.1 * pick.length);
+    $("build").className = "build";
+    draw();
+  }
+
+  // Prüfen: steht das Wort in der Liste und ist es in dieser Runde neu, werden die Silben verbaut.
+  function check() {
+    if (!playing || busy || !pick.length) return;
+    const w = pick.map((i) => rounds[idx].tiles[i]).join(""), box = $("build");
+    if (pick.length < 2 || !DICT.has(w) || found[idx].includes(w)) {
+      box.className = "build"; void box.offsetWidth; box.className = "build bad";
+      SFX.play("bad");
+      $("gain").textContent = pick.length < 2 ? "Ein Wort braucht mindestens zwei Silben." : "Kein Wort aus der Liste."; $("gain").className = "gain bad";
+      return;
+    }
+    const gain = SYL_POINTS * pick.length;
+    pick.forEach((i) => gone.add(i));
+    found[idx].push(w); words++; points += gain; pick = [];
+    $("words").textContent = words;
+    box.className = "build ok";
+    SFX.play(gone.size === btns.length ? "level" : "coin");
+    let msg = "+" + gain + " für " + w;
+    if (gone.size === btns.length) { points += CLEAR_BONUS; msg += " – alle Silben verbaut, +" + CLEAR_BONUS; nextRound(1400); }
+    $("pts").textContent = points;
+    $("gain").textContent = msg; $("gain").className = "gain ok";
+    draw();
+  }
+
+  function nextRound(delay) {
+    busy = true;
+    setTimeout(() => { if (!playing) return; if (++idx < rounds.length) showRound(); else end(); }, delay);
+  }
+
+  $("checkBtn").addEventListener("click", check);
+  $("backBtn").addEventListener("click", () => { if (playing && !busy) { pick.pop(); $("build").className = "build"; draw(); } });
+  $("clearBtn").addEventListener("click", () => { if (playing && !busy) { pick = []; $("build").className = "build"; draw(); } });
+  $("skipBtn").addEventListener("click", () => {
+    if (!playing || busy) return;
+    $("gain").textContent = "Gesucht waren: " + rounds[idx].words.map((w) => w.syl.join("-")).join(", "); $("gain").className = "gain";
+    nextRound(2200);
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (!playing || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    if (ev.key === "Enter") { ev.preventDefault(); check(); }
+    if (ev.key === "Backspace") { ev.preventDefault(); if (!busy) { pick.pop(); draw(); } }
+  });
+
+  // Spielende: je Runde die gesuchten Wörter und was gefunden wurde.
+  function end() {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player;
+    const tbl = el("table", "sol"), head = el("tr");
+    for (const h of ["Runde", "Gesucht", "Gefunden"]) head.appendChild(el("th", "", h));
+    tbl.appendChild(el("thead")).appendChild(head);
+    const body = tbl.appendChild(el("tbody"));
+    found.forEach((f, i) => {
+      const tr = body.appendChild(el("tr"));
+      tr.appendChild(el("td", "num", String(i + 1)));
+      tr.appendChild(el("td", "", rounds[i].words.map((w) => w.syl.join("-")).join(", ")));
+      tr.appendChild(el("td", "", f.join(", ") || "–"));
+    });
+    UI.finish({
+      title: points + " Punkte!",
+      ok: idx >= rounds.length,
+      text: (idx < rounds.length ? "Zeit abgelaufen. " : "") + words + (words === 1 ? " Wort" : " Wörter") + " gebaut. Deine Ergebniszeile:",
+      fields: [levelText(p.level), limitText(p.limit), points + " Punkte", words + " Wörter", fmtTenths(t)],
+      extra: UI.solution("Gesuchte Wörter", "Es zählte jedes Wort aus der Liste, nicht nur die gesuchten.", tbl),
+      delay: 300,
+    });
+  }
+})();

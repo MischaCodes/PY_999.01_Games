@@ -1,0 +1,14 @@
+# Eigene Vergleichsreihen für Größer/Kleiner (vergleich.html) und Reihenfolge (reihenfolge.html)
+#
+# Gleiches Format wie vergleich.txt:  Frage | Sortierung | Einheit | Ding = Zahl; Ding = Zahl; …
+#   Die richtige Antwort ist immer das Ding mit der größeren Zahl; mindestens 3 Dinge je Zeile.
+# Zeilen mit # am Anfang und Leerzeilen werden übergangen.
+#
+# Gespielt werden sie über das Codewort: 3. Ziffer 1 = Reihen aus dieser Datei, 0 = aus vergleich.txt;
+# die Ziffern danach = Anzahl (siehe <spiel>.txt im Ordner des Genres).
+# Nach Änderungen neu bauen:
+#   python3 build.py vergleich reihenfolge
+#
+# Beispiele (zum Verwenden das # entfernen und die Zahlen anpassen):
+# Welcher Standort hat mehr Beschäftigte? | vom größten zum kleinsten Standort | Personen | Hauptsitz = 1.200; Werk Nord = 640; Werk Süd = 410; Vertriebsbüro = 35
+# Welches Projekt hat länger gedauert? | vom längsten zum kürzesten Projekt | Monate | Umzug = 14; Neues Lager = 9; Webauftritt = 5; Messestand = 2

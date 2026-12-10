@@ -1,0 +1,182 @@
+@@title Ampel
+@@sub Ein Reaktionsspiel mit Fallen.
+@@genre Reaktion
+@@css
+  /* Ampel aus drei Lampen (rot, gelb, grün) in einem dunklen Gehäuse; .on lässt eine Lampe leuchten.
+     Darunter der große Knopf „Los!“. .flash: kurzer Rahmen am Gehäuse (grün = Treffer, rot = Fehlstart). */
+  .stage { display: flex; flex-direction: column; align-items: center; gap: 14px; user-select: none; -webkit-user-select: none; }
+  .housing { position: relative; display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 22px; background: #2a2d31;
+    border: 1px solid var(--line); touch-action: manipulation; cursor: pointer; }
+  .lamp { width: clamp(64px, 20vw, 92px); aspect-ratio: 1; border-radius: 50%; background: #3d4146; transition: background .06s, box-shadow .06s; }
+  .lamp.red.on { background: #e5483b; box-shadow: 0 0 26px #e5483b; }
+  .lamp.yellow.on { background: #f2b705; box-shadow: 0 0 26px #f2b705; }
+  .lamp.green.on { background: #31c45a; box-shadow: 0 0 26px #31c45a; }
+  .housing.hit { animation: hit .3s; } .housing.miss { animation: miss .35s; }
+  @keyframes hit { from { box-shadow: 0 0 0 5px var(--ok); } }
+  @keyframes miss { from { box-shadow: 0 0 0 5px var(--bad); } }
+  .countdown { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 700 3rem/1 ui-monospace, Consolas, monospace; color: #fff; }
+  .go { width: min(100%, 320px); padding: 18px 0; font-size: 1.3rem; touch-action: manipulation; }
+  .gain { text-align: center; font-weight: 700; min-height: 1.5em; margin: 0; }
+  /* Aufwertung: Ampel mit Metallgehäuse, Lampen aus Glas */
+  .housing { background: linear-gradient(90deg, #1c1f23, #3a3f46 45%, #24272c); box-shadow: 0 10px 26px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .12); }
+  .lamp { background: radial-gradient(circle at 35% 30%, #5a5f66, #2a2d31 70%); box-shadow: inset 0 3px 8px rgba(0, 0, 0, .6); }
+  .lamp.red.on { background: radial-gradient(circle at 35% 30%, #ffb3a8, #e5483b 55%, #a0251b); box-shadow: 0 0 34px #e5483b, 0 0 10px #e5483b; }
+  .lamp.yellow.on { background: radial-gradient(circle at 35% 30%, #fff1b0, #f2b705 55%, #a07800); box-shadow: 0 0 34px #f2b705, 0 0 10px #f2b705; }
+  .lamp.green.on { background: radial-gradient(circle at 35% 30%, #b8ffc8, #31c45a 55%, #1a7a34); box-shadow: 0 0 34px #31c45a, 0 0 10px #31c45a; }
+  .go { font-size: 1.5rem; padding: 20px 0; border-radius: 16px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-ink);
+    border-color: transparent; box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 45%, transparent), inset 0 -4px 0 rgba(0, 0, 0, .2); }
+@@setup
+<!-- Ziffern im Codewort: 1. Platzhalter (kein Zeitlimit), 2. Spielstärke (Zahl der Signale, Tempo, Anteil Grün).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in ampel.txt. -->
+{{levels:25 Signale · gemächlich|30 Signale · ruhig|35 Signale · flott|40 Signale · schnell|45 Signale · sehr schnell}}
+{{example:Kaf0fe2e|Stärke 2 (30 Signale, ruhig) (die 0 vorne ist nur Platzhalter)}}
+@@rules
+        <li>Die <b>Ampel</b> schaltet immer wieder kurz auf ein Signal. Nur bei <b>Grün</b> drückst du – so schnell du kannst: Knopf „Los!“, die Ampel selbst oder die <kbd>Leertaste</kbd>.</li>
+        <li>Grün: 10 bis 100 Punkte, je schneller, desto mehr. Verpasst: 0.</li>
+        <li>Bei <b>Rot</b>, <b>Gelb</b> oder <b>Rot-Gelb</b> und bei dunkler Ampel nicht drücken: Ein <b>Fehlstart</b> kostet 30 Punkte.</li>
+        <li>Mit der Zeit werden die Signale kürzer. Wer die meisten Punkte hat, gewinnt; bei Gleichstand zählen weniger Fehlstarts. Ein Zeitlimit gibt es nicht.</li>
+@@game
+    <!-- Kopf mit Punkten, Signalnummer, Treffern und Fehlstarts; darunter Ampel und Knopf. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta"><span id="meta"></span><br>Signal <b id="count">0</b> · Grün <b id="hits">0</b> · Fehlstarts <b id="fouls">0</b></div>
+      </div>
+      <div class="stage">
+        <div class="housing" id="housing" aria-label="Ampel">
+          <div class="lamp red" id="red"></div><div class="lamp yellow" id="yellow"></div><div class="lamp green" id="green"></div>
+          <div class="countdown" id="countdown"></div>
+        </div>
+        <button class="primary go" id="goBtn">Los!</button>
+        <p class="gain" id="gain"></p>
+      </div>
+    </div>
+@@js
+/* ===== Ampel: Logik ===== */
+// Spielstärke → Zahl der Signale, Sichtdauer am Anfang (ms) und Anteil der grünen Signale.
+const LEVELS = { 1: { count: 25, show: 1300, green: 0.6 }, 2: { count: 30, show: 1100, green: 0.55 }, 3: { count: 35, show: 950, green: 0.5 },
+                 4: { count: 40, show: 800, green: 0.45 }, 5: { count: 45, show: 700, green: 0.4 } };
+// Fallen: welche Lampen leuchten.
+const TRAPS = [["red"], ["yellow"], ["red", "yellow"]];
+const FOUL_PENALTY = 30, SPEEDUP = 0.35;
+
+/* Signale aus dem Codewort: je Signal die Lampen, die Sichtdauer (wird bis zum Ende um 35 % kürzer)
+   und die dunkle Pause davor (350–1100 ms). Nie mehr als drei Fallen hintereinander.
+   Gleiches Codewort → gleiche Signale im gleichen Takt für alle. */
+function generate(word, level) {
+  const cfg = LEVELS[level], rnd = seeded("ampel", word, level), list = [];
+  let traps = 0;
+  for (let i = 0; i < cfg.count; i++) {
+    const green = traps >= 3 || rnd() < cfg.green;
+    traps = green ? 0 : traps + 1;
+    list.push({
+      lamps: green ? ["green"] : TRAPS[randInt(rnd, TRAPS.length)],
+      show: Math.round(cfg.show * (1 - (SPEEDUP * i) / cfg.count)),
+      gap: 350 + Math.round(rnd() * 750),
+    });
+  }
+  return list;
+}
+
+// Punkte für Grün: 100 bei sofortigem Druck, linear weniger bis 10 kurz vor dem Umschalten.
+function hitPoints(ms, show) { return Math.max(10, Math.round(100 * (1 - ms / show))); }
+
+/* Beschreibung für common.js. Ergebniszeile: Stärke | n Punkte | x/y Grün | n Fehlstarts.
+   Rangliste: mehr Punkte zuerst, dann weniger Fehlstarts, dann mehr Treffer. */
+const GAME = {
+  id: "ampel",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 4) return null;
+    const level = parseLevel(f[0]), points = parseCount(f[1], "Punkte"), hits = parseRatio(f[2], "Grün"), fouls = parseCount(f[3], "Fehlstarts");
+    return level && points !== null && hits && fouls !== null ? { level, points, hits: hits[0], greens: hits[1], fouls } : null;
+  },
+  group: (r) => levelText(r.level),
+  compare: (a, b) => (b.points - a.points) || (a.fouls - b.fouls) || (b.hits - a.hits),
+  columns: ["Punkte", "Grün", "Fehlstarts"],
+  cells: (r) => [String(r.points), r.hits + "/" + r.greens, String(r.fouls)],
+};
+
+/* ===== Ampel: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  const housing = $("housing"), lamps = { red: $("red"), yellow: $("yellow"), green: $("green") };
+  // list: Signale; i: aktuelles; lit: leuchtet gerade ein Signal; pressed: bei diesem Signal schon gedrückt;
+  // timer: nächster geplanter Schritt.
+  let list = [], i = 0, points = 0, hits = 0, fouls = 0, lit = false, pressed = false, shownAt = 0, playing = false, timer = 0;
+
+  UI.start((p) => {
+    clearTimeout(timer);
+    list = generate(p.word, p.level);
+    i = 0; points = 0; hits = 0; fouls = 0; lit = false; playing = false;
+    $("meta").textContent = levelText(p.level);
+    $("score").textContent = "0"; $("hits").textContent = "0"; $("fouls").textContent = "0"; $("gain").textContent = "";
+    $("count").textContent = "0/" + list.length;
+    light([]);
+    let n = 3;
+    const cd = $("countdown");
+    cd.textContent = n;
+    const tick = () => {
+      if (--n > 0) { cd.textContent = n; SFX.play("tick", 0.6); timer = setTimeout(tick, 700); return; }
+      SFX.play("start");
+      cd.textContent = ""; playing = true; next();
+    };
+    timer = setTimeout(tick, 700);
+  });
+
+  function light(on) { for (const [k, e] of Object.entries(lamps)) e.classList.toggle("on", on.includes(k)); }
+
+  // Nächstes Signal nach seiner dunklen Pause – oder Spielende.
+  function next() {
+    if (i >= list.length) return end();
+    timer = setTimeout(appear, list[i].gap);
+  }
+  function appear() {
+    const s = list[i];
+    light(s.lamps); lit = true; pressed = false; shownAt = performance.now();
+    $("count").textContent = i + 1 + "/" + list.length;
+    timer = setTimeout(off, s.show);
+  }
+  function off() { light([]); lit = false; i++; next(); }
+
+  // Drücken: bei Grün Punkte und gleich weiter, sonst Fehlstart.
+  function press() {
+    if (!playing) return;
+    const s = list[i];
+    if (lit && !pressed && s.lamps[0] === "green") {
+      pressed = true;
+      clearTimeout(timer);
+      const gain = hitPoints(performance.now() - shownAt, s.show);
+      points += gain; hits++;
+      $("gain").textContent = "+" + gain; $("gain").className = "gain ok";
+      SFX.play("coin", 0.8 + 0.6 * gain / 100);
+      flash("hit");
+      off();
+    } else {
+      fouls++;
+      points = Math.max(0, points - FOUL_PENALTY);
+      $("gain").textContent = "Fehlstart −" + FOUL_PENALTY; $("gain").className = "gain bad";
+      SFX.play("bad");
+      flash("miss");
+    }
+    $("score").textContent = points; $("hits").textContent = hits; $("fouls").textContent = fouls;
+  }
+  function flash(cls) { housing.classList.remove("hit", "miss"); void housing.offsetWidth; housing.classList.add(cls); }
+
+  for (const e of [housing, $("goBtn")]) e.addEventListener("pointerdown", (ev) => { ev.preventDefault(); press(); });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== " " || ev.repeat || !playing) return;
+    ev.preventDefault(); press();
+  });
+
+  function end() {
+    playing = false;
+    const p = UI.player, greens = list.filter((s) => s.lamps[0] === "green").length;
+    UI.finish({
+      title: points + " Punkte!",
+      text: hits + " von " + greens + " grünen Signalen erwischt, " + fouls + (fouls === 1 ? " Fehlstart" : " Fehlstarts") + ". Deine Ergebniszeile:",
+      fields: [levelText(p.level), points + " Punkte", hits + "/" + greens + " Grün", fouls + " Fehlstarts"],
+      delay: 500,
+    });
+  }
+})();

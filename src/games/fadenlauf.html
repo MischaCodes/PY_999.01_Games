@@ -1,0 +1,299 @@
+@@title Fadenlauf
+@@sub Ein Pfad-Rätsel.
+@@known Zip
+@@genre Logik
+@@css
+  /* Spielfeld als SVG: Felder (rect.c), Faden (polyline), Zahlen (circle + text).
+     .on = vom Faden belegt; .solved = gelöst, Faden wird grün. */
+  svg.board { display: block; width: 100%; max-width: 460px; height: auto; margin: 0 auto; touch-action: none; user-select: none; -webkit-user-select: none; }
+  svg.board rect.c { fill: var(--cell); stroke: var(--line); stroke-width: 2; }
+  svg.board rect.c.on { fill: var(--accent-soft); }
+  svg.board polyline { fill: none; stroke: var(--accent); stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
+  svg.board circle { fill: var(--ink); }
+  svg.board circle.on { fill: var(--accent); }
+  svg.board text { fill: var(--panel); font: 700 22px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+  svg.board text.on { fill: var(--accent-ink); }
+  svg.board.solved polyline { stroke: var(--ok); }
+  svg.board.solved circle.on { fill: var(--ok); }
+  /* Aufwertung: runde Felder, leuchtender Faden */
+  svg.board rect.c { rx: 6px; transition: fill .12s; }
+  svg.board polyline { filter: drop-shadow(0 0 5px color-mix(in srgb, var(--accent) 70%, transparent)); opacity: .95; }
+  svg.board circle { filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .3)); }
+  svg.board circle.on { filter: drop-shadow(0 0 6px var(--accent)); }
+  svg.board.solved polyline { filter: drop-shadow(0 0 7px var(--ok)); }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (Feldgröße).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in fadenlauf.txt. -->
+{{levels:6×6 Felder · 8 Zahlen|7×7 Felder · 10 Zahlen|8×8 Felder · 12 Zahlen|9×9 Felder · 14 Zahlen|10×10 Felder · 16 Zahlen}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (7×7 Felder · 10 Zahlen)}}
+@@rules
+        <li>Ziehe von der <b>1</b> aus einen durchgehenden Faden durch <b>alle</b> Felder.</li>
+        <li>Die Zahlen müssen der Reihe nach erreicht werden, die höchste Zahl ist das Ende.</li>
+        <li>Nur waagrecht und senkrecht, jedes Feld genau einmal.</li>
+        <li>Zurück geht's, indem du auf dem Faden zurückfährst oder ein Feld des Fadens antippst.
+          Tastatur: Pfeiltasten, Rücktaste.</li>
+        <li>Jedes Zurückgehen zählt als <b>Rücksetzer</b> (einmal Zurückfahren oder Antippen, „Rückgängig“, „Faden löschen“).</li>
+        <li>Wer am schnellsten fertig ist, gewinnt; bei Gleichstand zählen weniger Rücksetzer.</li>
+@@game
+    <!-- Kopf mit Uhr, Zähler für belegte Felder und Rücksetzer; darunter das SVG-Spielfeld
+         (tabindex, damit es Pfeiltasten empfängt) und die Knöpfe zum Zurücknehmen. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Felder: <b id="cells">1</b> · Rücksetzer: <b id="backs">0</b></div>
+      </div>
+      <svg class="board" id="board" tabindex="0" aria-label="Spielfeld"></svg>
+      <div class="row">
+        <button id="undoBtn">Rückgängig</button>
+        <button id="clearBtn">Faden löschen</button>
+      </div>
+    </div>
+@@js
+/* ===== Fadenlauf: Logik ===== */
+// Spielstärke → Kantenlänge n des Feldes und Anzahl der vorgegebenen Zahlen (Wegpunkte).
+const LEVELS = { 1: { n: 6, waypoints: 8 }, 2: { n: 7, waypoints: 10 }, 3: { n: 8, waypoints: 12 },
+                 4: { n: 9, waypoints: 14 }, 5: { n: 10, waypoints: 16 } };
+
+// Nachbarfelder (oben, unten, links, rechts) von Feld i in einem n×n-Feld; Felder sind zeilenweise nummeriert.
+function neighbors(i, n) {
+  const r = Math.floor(i / n), c = i % n, a = [];
+  if (r > 0) a.push(i - n);
+  if (r < n - 1) a.push(i + n);
+  if (c > 0) a.push(i - 1);
+  if (c < n - 1) a.push(i + 1);
+  return a;
+}
+
+/* Zufälliger Hamilton-Pfad per „Backbite“: Schlangenlinie als Start, dann viele
+   Umbauten an den Enden. Daraus werden die Wegpunkte gewählt. */
+function generate(word, level) {
+  const { n, waypoints: k } = LEVELS[level], rnd = seeded("fadenlauf", word, level);
+  // Start: Schlangenlinie Zeile für Zeile (abwechselnd links→rechts und rechts→links).
+  const L = n * n, path = [];
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) path.push(r * n + (r % 2 ? n - 1 - c : c));
+  // pos[feld] = Index des Feldes im Pfad, damit Umbauten schnell gehen.
+  const pos = new Int32Array(L);
+  path.forEach((v, i) => (pos[v] = i));
+  // Pfadstück path[a..b] umdrehen und pos nachführen.
+  const reverse = (a, b) => {
+    while (a < b) {
+      const t = path[a]; path[a] = path[b]; path[b] = t;
+      pos[path[a]] = a; pos[path[b]] = b; a++; b--;
+    }
+  };
+  const pick = (arr) => arr[randInt(rnd, arr.length)];
+  /* Backbite-Schritt: Ein Ende des Pfades wird mit einem Nachbarfeld verbunden,
+     das schon im Pfad liegt; das Stück dazwischen wird umgedreht. Der Pfad bleibt
+     dabei ein gültiger Weg durch alle Felder, wird aber immer zufälliger. */
+  for (let t = 0; t < L * 300; t++) {
+    if (rnd() < 0.5) reverse(pos[pick(neighbors(path[L - 1], n).filter((x) => x !== path[L - 2]))] + 1, L - 1);
+    else reverse(0, pos[pick(neighbors(path[0], n).filter((x) => x !== path[1]))] - 1);
+  }
+  // Wegpunkte ungefähr gleichmäßig entlang des Pfades verteilen (mit etwas Zufall),
+  // erster = Pfadanfang (Zahl 1), letzter = Pfadende (höchste Zahl).
+  const idx = [0], seg = (L - 1) / (k - 1), jit = Math.floor(seg / 3);
+  for (let j = 1; j < k - 1; j++) idx.push(Math.max(idx[idx.length - 1] + 2, Math.round(j * seg) + randInt(rnd, 2 * jit + 1) - jit));
+  idx.push(L - 1);
+  const wp = new Map();
+  idx.forEach((pi, num) => wp.set(path[pi], num + 1));
+  return { n, wp, solution: path.slice(), start: path[0] };
+}
+
+/* Beschreibung für common.js. Ergebniszeile: Stärke | Limit | gelöst m:ss,z bzw. nicht gelöst | n Rücksetzer.
+   Rangliste: Gelöste vor Ungelösten, dann schnellere Zeit, dann weniger Rücksetzer. */
+const GAME = {
+  id: "fadenlauf",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 4) return null;
+    const level = parseLevel(f[0]), limit = parseLimit(f[1]), s = parseSolved(f[2]), backs = parseCount(f[3], "Rücksetzer");
+    return level && limit !== null && s && backs !== null ? { level, limit, ...s, backs } : null;
+  },
+  group: (r) => levelText(r.level) + " · " + limitText(r.limit),
+  compare: (a, b) => (b.solved - a.solved) || (a.tenths - b.tenths) || (a.backs - b.backs),
+  columns: ["Zeit", "Rücksetzer"],
+  cells: (r) => [r.solved ? fmtTenths(r.tenths) : "nicht gelöst", String(r.backs)],
+};
+
+/* ===== Fadenlauf: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  // CELL: Größe eines Feldes in SVG-Einheiten (die Anzeige skaliert per viewBox).
+  // path: der gezogene Faden als Liste von Feldnummern; backs: Zahl der Rücksetzer.
+  const SVGNS = "http://www.w3.org/2000/svg", CELL = 60;
+  let puz = null, path = [], clk = null, playing = false, view = null, backs = 0;
+
+  // Start: Rätsel aus Codewort und Stärke erzeugen, Faden auf die 1 setzen, Uhr starten.
+  UI.start((p) => {
+    puz = generate(p.word, p.level);
+    path = [puz.start];
+    backs = 0;
+    $("meta").textContent = levelText(p.level) + " · " + limitText(p.limit);
+    $("board").classList.remove("solved");
+    view = draw($("board"));
+    render();
+    playing = true;
+    clk = UI.clock($("clock"), p.limit, () => end(false));
+    $("board").focus();
+  });
+
+  // Mittelpunkt von Feld i in SVG-Koordinaten.
+  const center = (i) => [(i % puz.n) * CELL + CELL / 2, Math.floor(i / puz.n) * CELL + CELL / 2];
+  // SVG-Element mit Attributen erzeugen.
+  const svgEl = (tag, attrs) => {
+    const e = document.createElementNS(SVGNS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    return e;
+  };
+
+  // Felder, Faden und Zahlen in ein SVG zeichnen; liefert die Elemente zum Aktualisieren.
+  function draw(svg) {
+    const n = puz.n, cells = [], dots = new Map();
+    svg.setAttribute("viewBox", "0 0 " + n * CELL + " " + n * CELL);
+    svg.replaceChildren();
+    for (let i = 0; i < n * n; i++) {
+      cells.push(svg.appendChild(svgEl("rect", { class: "c", x: (i % n) * CELL + 1, y: Math.floor(i / n) * CELL + 1,
+        width: CELL - 2, height: CELL - 2, rx: 6 })));
+    }
+    const line = svg.appendChild(svgEl("polyline", { "stroke-width": CELL * 0.42 }));
+    for (const [cell, num] of puz.wp) {
+      const [x, y] = center(cell);
+      const c = svg.appendChild(svgEl("circle", { cx: x, cy: y, r: CELL * 0.3 }));
+      const t = svg.appendChild(svgEl("text", { x, y }));
+      t.textContent = num;
+      dots.set(cell, [c, t]);
+    }
+    return { cells, line, dots };
+  }
+
+  // Faden way in die Elemente v eintragen: belegte Felder und erreichte Zahlen markieren.
+  function show(v, way) {
+    const inPath = new Set(way);
+    v.cells.forEach((r, i) => r.classList.toggle("on", inPath.has(i)));
+    v.line.setAttribute("points", way.map((c) => center(c).join(",")).join(" "));
+    for (const [cell, [c, t]] of v.dots) {
+      c.classList.toggle("on", inPath.has(cell));
+      t.classList.toggle("on", inPath.has(cell));
+    }
+  }
+
+  // Spielfeld und Zähler aktualisieren.
+  function render() {
+    show(view, path);
+    $("cells").textContent = path.length + "/" + puz.n * puz.n;
+    $("backs").textContent = backs;
+  }
+
+  // Ein Zurückziehen über mehrere Felder zählt als ein Rücksetzer.
+  let backedInDrag = false;
+  function countBack() {
+    if (dragging && backedInDrag) return;
+    backedInDrag = dragging;
+    backs++;
+  }
+
+  // Welche Zahl als nächste erreicht werden muss (1 + Zahl der schon belegten Wegpunkte).
+  function nextWaypoint() { let k = 1; for (const c of path) if (puz.wp.has(c)) k++; return k; }
+
+  // Ein Feld betreten: verlängern, oder bei einem Feld des Fadens bis dorthin kürzen.
+  function enter(cell) {
+    if (!playing) return false;
+    const i = path.indexOf(cell);
+    if (i >= 0) {
+      if (i < path.length - 1) { path.length = i + 1; countBack(); render(); }
+      return false;
+    }
+    if (!neighbors(path[path.length - 1], puz.n).includes(cell)) return false;
+    const w = puz.wp.get(cell);
+    if (w !== undefined && w !== nextWaypoint()) return false;
+    path.push(cell);
+    SFX.play(w !== undefined ? "good" : "pop", 0.8 + 0.6 * path.length / (puz.n * puz.n));
+    render();
+    if (path.length === puz.n * puz.n) end(true);
+    return true;
+  }
+
+  // Bei schnellem Ziehen Felder dazwischen schrittweise nachholen.
+  function goToward(target) {
+    if (path.includes(target)) return enter(target);
+    const n = puz.n;
+    for (let guard = 0; guard < 2 * n && playing; guard++) {
+      const last = path[path.length - 1];
+      if (last === target) return;
+      const dr = Math.floor(target / n) - Math.floor(last / n), dc = (target % n) - (last % n);
+      const step = Math.abs(dr) >= Math.abs(dc) ? Math.sign(dr) * n : Math.sign(dc);
+      const alt = Math.abs(dr) >= Math.abs(dc) ? Math.sign(dc) : Math.sign(dr) * n;
+      if (!enter(last + step) && !(alt && enter(last + alt))) return;
+    }
+  }
+
+  // Feldnummer unter dem Zeiger; -1 außerhalb des Feldes.
+  function cellAt(ev) {
+    const b = $("board").getBoundingClientRect(), n = puz.n;
+    const c = Math.floor(((ev.clientX - b.left) / b.width) * n);
+    const r = Math.floor(((ev.clientY - b.top) / b.height) * n);
+    return r >= 0 && r < n && c >= 0 && c < n ? r * n + c : -1;
+  }
+
+  // Ziehen mit Maus oder Finger: bei jedem neuen Feld unter dem Zeiger einen Schritt dorthin.
+  let dragging = false, lastCell = -1;
+  const board = $("board");
+  board.addEventListener("pointerdown", (ev) => {
+    if (!playing) return;
+    const c = cellAt(ev);
+    if (c < 0) return;
+    dragging = true; backedInDrag = false; lastCell = c;
+    board.setPointerCapture(ev.pointerId);
+    goToward(c);
+    ev.preventDefault();
+  });
+  board.addEventListener("pointermove", (ev) => {
+    if (!dragging) return;
+    const c = cellAt(ev);
+    if (c < 0 || c === lastCell) return;
+    lastCell = c;
+    goToward(c);
+  });
+  const stopDrag = () => { dragging = false; lastCell = -1; };
+  board.addEventListener("pointerup", stopDrag);
+  board.addEventListener("pointercancel", stopDrag);
+
+  // Tastatur: Pfeiltasten verlängern den Faden, Rücktaste nimmt ein Feld zurück.
+  board.addEventListener("keydown", (ev) => {
+    if (!playing) return;
+    const n = puz.n, last = path[path.length - 1], r = Math.floor(last / n), c = last % n;
+    const moves = { ArrowUp: r > 0 ? last - n : -1, ArrowDown: r < n - 1 ? last + n : -1,
+                    ArrowLeft: c > 0 ? last - 1 : -1, ArrowRight: c < n - 1 ? last + 1 : -1 };
+    if (ev.key in moves) {
+      ev.preventDefault();
+      if (moves[ev.key] >= 0) enter(moves[ev.key]);
+    } else if (ev.key === "Backspace") {
+      ev.preventDefault(); undo();
+    }
+  });
+
+  // „Rückgängig“: letztes Feld entfernen; „Faden löschen“: zurück auf die 1. Beides zählt als Rücksetzer.
+  function undo() { if (playing && path.length > 1) { path.pop(); backs++; render(); } }
+  $("undoBtn").addEventListener("click", undo);
+  $("clearBtn").addEventListener("click", () => { if (playing && path.length > 1) { path = [puz.start]; backs++; render(); } });
+
+  // Spielende (gelöst oder Zeit abgelaufen): Lösung zeichnen und Ergebnis zeigen.
+  function end(solved) {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player;
+    if (solved) $("board").classList.add("solved");
+    // Gelöst: der eigene Faden; sonst der beim Erzeugen gezogene Weg (es kann weitere Lösungen geben).
+    const sb = svgEl("svg", { class: "board solved" });
+    show(draw(sb), solved ? path : puz.solution);
+    UI.finish({
+      title: solved ? "Gelöst in " + fmtTenths(t) + "!" : "Zeit abgelaufen",
+      ok: solved,
+      text: (solved ? "Mit " + backs + (backs === 1 ? " Rücksetzer. " : " Rücksetzern. ") : "Leider nicht rechtzeitig gelöst. ") + "Deine Ergebniszeile:",
+      fields: [levelText(p.level), limitText(p.limit), solvedText(solved, t), backs + " Rücksetzer"],
+      extra: UI.solution(solved ? "Lösung" : "Eine Lösung", "Grün: der Faden durch alle Felder, die Zahlen der Reihe nach.", sb),
+      delay: solved ? 1100 : 400,
+    });
+  }
+})();

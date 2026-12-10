@@ -1,0 +1,236 @@
+@@title Seilakt
+@@sub Ein Balancierspiel.
+@@genre Geschicklichkeit
+@@css
+  /* Punkte blinken kurz in Warnfarbe, wenn es Punkte gibt (Klasse .up, siehe bump()). */
+  .score.up { color: var(--warn); }
+  .play { outline: none; }
+  /* Spielfeld als Canvas, 400 × 500 Einheiten (4:5). */
+  canvas#cv { display: block; width: min(100%, 440px, calc(60vh * 4 / 5)); aspect-ratio: 4 / 5; margin: 0 auto;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--well); touch-action: none; }
+  .stats { display: flex; justify-content: center; gap: 22px; margin-top: 10px; }
+  .stats .lbl { color: var(--muted); font-size: .8rem; margin: 0; text-align: center; }
+  .stats .val { font: 700 1.2rem/1.2 ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; text-align: center; }
+  .stats .val.low { color: var(--warn); }
+  /* Zwei große Knöpfe fürs Handy: gedrückt halten = nach links bzw. rechts lehnen */
+  .pad { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .pad button { padding: 18px 0; font-size: 1.2rem; touch-action: none; user-select: none; -webkit-user-select: none; }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (Wind und Wackeligkeit).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in seilakt.txt. -->
+{{levels:leichter Wind|mäßiger Wind|frischer Wind|starker Wind|Sturm}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (mäßiger Wind)}}
+@@rules
+        <li>Deine Figur läuft von selbst über ein <b>Hochseil</b>. Du hältst sie im Gleichgewicht: Kippt sie nach rechts, lehne nach links – und umgekehrt.</li>
+        <li><b>Wind</b> und Böen drücken sie zur Seite (der Pfeil oben zeigt, wohin er drückt), und je weiter du kommst, desto stärker wird er.</li>
+        <li>Kippt die Figur zu weit, fällt sie ins Netz – nach kurzer Pause geht es an derselben Stelle weiter. Du hast drei Versuche.</li>
+        <li>10 Punkte je Meter, 100 extra je geschaffter Etappe (50 m). Tastatur: <kbd>←</kbd> <kbd>→</kbd> (oder <kbd>A</kbd> <kbd>D</kbd>). Am Handy: die Knöpfe gedrückt halten.</li>
+        <li>Das Spiel endet nach drei Stürzen oder wenn das Zeitlimit abgelaufen ist. Wer die meisten Punkte hat, gewinnt.</li>
+@@game
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta" id="meta"></div>
+      </div>
+      <!-- tabindex: das Spielfeld kann den Fokus bekommen und empfängt so die Tasten -->
+      <div class="play" id="play" tabindex="0" aria-label="Spielfeld"><canvas id="cv"></canvas></div>
+      <div class="stats">
+        <div><p class="lbl">Versuche</p><div class="val" id="lives">3</div></div>
+        <div><p class="lbl">Meter</p><div class="val" id="dist">0</div></div>
+        <div id="timeBox"><p class="lbl">Restzeit</p><div class="val" id="time">0:00</div></div>
+      </div>
+      <div class="pad">
+        <button data-hold="left" aria-label="Nach links lehnen">← links</button>
+        <button data-hold="right" aria-label="Nach rechts lehnen">rechts →</button>
+      </div>
+    </div>
+@@js
+{{include:canvas.js}}
+
+/* ===== Seilakt: Logik ===== */
+/* Die Figur ist ein umgekehrtes Pendel: Neigung th (Bogenmaß, 0 = aufrecht, positiv = nach rechts)
+   und Drehgeschwindigkeit om. Die Schwerkraft verstärkt jede Neigung (G · sin th), der Wind drückt
+   zur Seite, Lehnen wirkt dagegen (± LEAN), und eine leichte Dämpfung beruhigt. Ab |th| > FALL fällt sie. */
+const VW = 400, VH = 500, ROPE_Y = 330, PX_PER_M = 40;
+const LEAN = 4.2, DAMP = 1.3, FALL = 1.0, WALK = 1.25;       // Lehnen, Dämpfung, Sturzwinkel, Gehtempo (m/s)
+const METER_POINTS = 10, STAGE_M = 50, STAGE_BONUS = 100;
+// Spielstärke → Windstärke und Wackeligkeit (G).
+const LEVELS = { 1: { wind: 0.6, G: 1.6 }, 2: { wind: 0.85, G: 1.8 }, 3: { wind: 1.1, G: 2.0 }, 4: { wind: 1.35, G: 2.2 }, 5: { wind: 1.6, G: 2.4 } };
+
+/* Wind entlang der Strecke (nach Metern, nicht nach Zeit – so hat jede Stelle für alle denselben Wind):
+   zwei langsame Wellen plus Böen alle 3–7 m, die rasch an- und abschwellen. Mit der Strecke wird alles stärker. */
+function makeWind(word, level) {
+  const rnd = seeded("seilakt", word, level), p1 = rnd() * 6, p2 = rnd() * 6, gusts = [];
+  for (let m = 6; m < 3000; m += 3 + rnd() * 4) gusts.push({ m, a: (rnd() < 0.5 ? -1 : 1) * (0.8 + rnd() * 0.8), len: 1.2 + rnd() * 1.6 });
+  const A = LEVELS[level].wind;
+  return (m) => {
+    let w = 0.6 * Math.sin(m * 0.35 + p1) + 0.4 * Math.sin(m * 0.9 + p2);
+    for (const g of gusts) { if (g.m > m) break; const k = (m - g.m) / g.len; if (k < 1) w += g.a * Math.sin(Math.PI * k); }
+    return A * w * (1 + m / 600);
+  };
+}
+
+const GAME = scoreGame("seilakt", "Etappe");
+
+/* ===== Seilakt: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  // th/om: Neigung und Drehgeschwindigkeit; dist: gelaufene Meter; wind(m): Wind an Stelle m;
+  // mode: „ready“, „play“, „fall“ (gerade gestürzt); fallY: wie weit die Figur schon gefallen ist.
+  let cfg = null, strength = 1, limit = 0, wind = null, th = 0, om = 0, dist = 0, stage = 0, lives = 3, fallY = 0;
+  let points = 0, mode = "ready", freeze = 0, playing = false, timeUp = false, t = 0, scale = 1, timeLeft = null, colors = {};
+
+  const cv = $("cv"), ctx = cv.getContext("2d");
+  const held = heldKeys($("play"), { ArrowLeft: "left", ArrowRight: "right", a: "left", d: "right", A: "left", D: "right" });
+  holdButtons(".pad button", held);
+  const loop = gameLoop(step);
+
+  function readColors() {
+    colors = cssColors({ ink: "--ink", panel: "--panel", muted: "--muted", line: "--line", accent: "--accent", lamp: "--lamp", bad: "--bad", ok: "--ok", warn: "--warn", p5: "--p5" });
+  }
+
+  UI.start((p) => {
+    strength = p.level; limit = p.limit; cfg = LEVELS[strength];
+    wind = makeWind(p.word, strength);
+    th = 0; om = 0; dist = 0; stage = 0; lives = 3; points = 0; t = 0; timeUp = false;
+    mode = "ready"; freeze = 1.2;
+    $("meta").textContent = levelText(strength) + " · " + limitText(limit);
+    $("timeBox").hidden = !limit;
+    timeLeft = limitWatch(limit, $("time"));
+    readColors(); scale = fitCanvas(cv, VW);
+    playing = true;
+    loop.start();
+    $("play").focus();
+  });
+
+  window.addEventListener("resize", () => { if (playing) { scale = fitCanvas(cv, VW); draw(); } });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); if (playing) draw(); });
+
+  function step(dt) {
+    t += dt;
+    if (timeLeft()) { timeUp = true; return end(); }
+    update(dt);
+    if (playing) draw();
+  }
+
+  function update(dt) {
+    if (mode === "fall") {
+      fallY += 300 * dt;
+      if ((freeze -= dt) <= 0) { if (!lives) return end(); th = 0; om = 0; fallY = 0; mode = "ready"; freeze = 1; }
+      return;
+    }
+    if (mode === "ready") { if ((freeze -= dt) <= 0) mode = "play"; return; }
+    // Pendel weiterrechnen (in kleinen Schritten, damit es stabil bleibt).
+    const u = (held.has("right") ? 1 : 0) - (held.has("left") ? 1 : 0);
+    for (let k = 0; k < 4; k++) {
+      const h = dt / 4, acc = cfg.G * Math.sin(th) + wind(dist) + u * LEAN - DAMP * om;
+      om += acc * h; th += om * h;
+    }
+    if (Math.abs(th) > FALL) {
+      lives--; mode = "fall"; freeze = 1.4; fallY = 0;
+      SFX.play("whoosh", 0.5); SFX.play("bad");
+      return;
+    }
+    // Vorwärts: je aufrechter, desto zügiger (bei starker Neigung wird die Figur vorsichtiger).
+    const before = dist;
+    dist += WALK * (1 - 0.5 * Math.abs(th) / FALL) * dt;
+    points += METER_POINTS * (Math.floor(dist) - Math.floor(before));      // je angefangenem Meter
+    if (Math.floor(dist / STAGE_M) > stage) { stage++; points += STAGE_BONUS; bump($("score")); SFX.play("level"); }
+  }
+
+  // Zeichnen: Masten, die vorbeiziehen, Seil, Netz, Figur mit Balancierstange, Windanzeige, Texte, Zähler.
+  function draw() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    const off = (dist * PX_PER_M) % 300, fx = VW / 2;
+    // Zirkuszelt: Bahnen im Hintergrund, zwei Scheinwerferkegel auf die Figur
+    for (let x = -(off * 0.3) % 60 - 60; x < VW + 60; x += 60) {
+      ctx.fillStyle = "rgba(200,50,60,.07)"; ctx.fillRect(x, 0, 30, VH);
+    }
+    for (const sx of [fx - 160, fx + 160]) {
+      const g = ctx.createLinearGradient(sx, 0, fx, ROPE_Y);
+      g.addColorStop(0, shade(colors.lamp, 0.4, 0.35)); g.addColorStop(1, shade(colors.lamp, 0.4, 0.05));
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.moveTo(sx - 6, 0); ctx.lineTo(sx + 6, 0); ctx.lineTo(fx + 60, ROPE_Y + 20); ctx.lineTo(fx - 60, ROPE_Y + 20); ctx.closePath(); ctx.fill();
+    }
+    halo(ctx, fx, ROPE_Y + 10, 90, colors.lamp, 0.25);
+    // Netz weit unten und Masten alle 300 Einheiten
+    ctx.strokeStyle = colors.muted; ctx.globalAlpha = 0.55; ctx.lineWidth = 1;
+    for (let x = -off % 20; x < VW; x += 20) { ctx.beginPath(); ctx.moveTo(x, 460); ctx.lineTo(x + 10, 475); ctx.lineTo(x + 20, 460); ctx.stroke(); }
+    ctx.beginPath(); ctx.moveTo(0, 460); ctx.lineTo(VW, 460); ctx.stroke();
+    ctx.globalAlpha = 1;
+    for (let x = -off; x < VW + 300; x += 300) {
+      const g = ctx.createLinearGradient(x - 5, 0, x + 5, 0);
+      g.addColorStop(0, "#7a5030"); g.addColorStop(0.5, "#d8a070"); g.addColorStop(1, "#6a4020");
+      ctx.fillStyle = g; ctx.fillRect(x - 5, ROPE_Y - 6, 10, VH - ROPE_Y + 6);
+      orb(ctx, x, ROPE_Y - 8, 6, colors.lamp);
+    }
+    ctx.strokeStyle = shade(colors.ink, 0.15); ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(0, ROPE_Y); ctx.quadraticCurveTo(fx, ROPE_Y + 10, VW, ROPE_Y); ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,.3)"; ctx.lineWidth = 1; ctx.stroke();
+    // Figur: um den Fußpunkt auf dem Seil gedreht, im Glitzeranzug
+    ctx.save();
+    ctx.translate(fx, ROPE_Y + 5 + fallY); ctx.rotate(mode === "fall" ? th * 1.6 : th);
+    ctx.lineCap = "round";
+    const stepK = mode === "play" ? Math.sin(dist * 9) * 6 : 0;
+    ctx.strokeStyle = shade(colors.p5 || colors.accent, -0.2); ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(-5 + stepK, 0); ctx.lineTo(0, -38); ctx.lineTo(5 - stepK, 0); ctx.stroke();   // Beine
+    const body = ctx.createLinearGradient(-8, 0, 8, 0);
+    body.addColorStop(0, shade(colors.bad, -0.2)); body.addColorStop(0.5, shade(colors.bad, 0.3)); body.addColorStop(1, shade(colors.bad, -0.3));
+    ctx.fillStyle = body;
+    ctx.beginPath(); ctx.roundRect(-7, -80, 14, 44, 6); ctx.fill();                                         // Körper
+    ctx.fillStyle = colors.lamp;
+    for (const y of [-72, -62, -52, -44]) { ctx.beginPath(); ctx.arc(0, y, 1.5, 0, 2 * Math.PI); ctx.fill(); }   // Knöpfe
+    const pole = ctx.createLinearGradient(0, -66, 0, -56);
+    pole.addColorStop(0, shade(colors.accent, 0.4)); pole.addColorStop(1, shade(colors.accent, -0.3));
+    ctx.strokeStyle = pole; ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.moveTo(-70, -62); ctx.quadraticCurveTo(0, -54, 70, -62); ctx.stroke();    // Balancierstange
+    orb(ctx, -70, -62, 5, colors.accent); orb(ctx, 70, -62, 5, colors.accent);
+    orb(ctx, 0, -90, 11, "#f2c8a0");                                                                // Kopf
+    ctx.fillStyle = colors.bad;
+    ctx.beginPath(); ctx.moveTo(-8, -97); ctx.lineTo(0, -114); ctx.lineTo(8, -97); ctx.closePath(); ctx.fill();   // Spitzhut
+    orb(ctx, 0, -115, 3, colors.lamp);
+    ctx.fillStyle = "#2a2030";
+    ctx.beginPath(); ctx.arc(-4, -91, 1.4, 0, 7); ctx.arc(4, -91, 1.4, 0, 7); ctx.fill();
+    ctx.restore();
+    // Neigungsanzeige: Bogen mit Zeiger, rot nahe dem Sturzwinkel
+    ctx.lineCap = "round";
+    for (const [a0, a1, c] of [[-FALL, -0.7 * FALL, colors.bad], [-0.7 * FALL, 0.7 * FALL, colors.ok], [0.7 * FALL, FALL, colors.bad]]) {
+      ctx.strokeStyle = shade(c, 0.2, 0.5); ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.arc(fx, 120, 50, -Math.PI / 2 + a0, -Math.PI / 2 + a1); ctx.stroke();
+    }
+    const danger = Math.abs(th) > FALL * 0.7 ? colors.bad : colors.ok;
+    glow(ctx, danger, 8);
+    ctx.strokeStyle = danger; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(fx, 120); ctx.lineTo(fx + Math.sin(th) * 52, 120 - Math.cos(th) * 52); ctx.stroke();
+    glow(ctx);
+    orb(ctx, fx, 120, 5, danger);
+    // Wind: Pfeil, Länge nach Stärke
+    const w = wind(dist), len = clamp(w * 22, -80, 80);
+    ctx.strokeStyle = colors.warn; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(fx - len, 40); ctx.lineTo(fx + len, 40);
+    ctx.lineTo(fx + len - Math.sign(len) * 8, 34); ctx.moveTo(fx + len, 40); ctx.lineTo(fx + len - Math.sign(len) * 8, 46); ctx.stroke();
+    ctx.fillStyle = colors.muted; ctx.font = "600 12px system-ui, sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("Wind", fx, 22);
+    const msg = mode === "ready" ? (dist ? "Weiter geht's" : "Los geht's") : mode === "fall" ? (lives ? "Ins Netz gefallen!" : "Spiel vorbei") : "";
+    if (msg) drawBanner(ctx, msg, fx, 220, 20, colors);
+    $("score").textContent = points;
+    $("lives").textContent = lives;
+    $("dist").textContent = Math.floor(dist);
+  }
+
+  function end() {
+    if (!playing) return;
+    playing = false;
+    loop.stop();
+    draw();
+    UI.finish({
+      title: (timeUp ? "Zeit abgelaufen – " : "Spiel vorbei – ") + points + " Punkte",
+      text: Math.floor(dist) + " Meter geschafft. Deine Ergebniszeile:",
+      fields: [levelText(strength), limitText(limit), points + " Punkte", "Etappe " + (stage + 1)],
+      delay: 800,
+    });
+  }
+})();

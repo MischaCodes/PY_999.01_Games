@@ -1,0 +1,255 @@
+@@title Pendelgreifer
+@@sub Ein Wurfspiel mit Kisten.
+@@genre Geschicklichkeit
+@@css
+  /* Punkte blinken kurz in Warnfarbe, wenn es Punkte gibt (Klasse .up, siehe bump()). */
+  .score.up { color: var(--warn); }
+  .play { outline: none; }
+  /* Spielfeld als Canvas, 400 × 500 Einheiten (4:5). Tippen lässt die Kiste los. */
+  canvas#cv { display: block; width: min(100%, 440px, calc(60vh * 4 / 5)); aspect-ratio: 4 / 5; margin: 0 auto;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--well); touch-action: none; cursor: pointer; }
+  .stats { display: flex; justify-content: center; gap: 22px; margin-top: 10px; }
+  .stats .lbl { color: var(--muted); font-size: .8rem; margin: 0; text-align: center; }
+  .stats .val { font: 700 1.2rem/1.2 ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; text-align: center; }
+  .stats .val.low { color: var(--warn); }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (Tempo von Pendel und Band, Breite der Körbe).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in greifer.txt. -->
+{{levels:gemächlich · breite Körbe|ruhig|flott|schnell · schmale Körbe|sehr schnell · schmale Körbe}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (ruhig)}}
+@@rules
+        <li>Oben schwingt ein <b>Greifer</b> mit einer Kiste hin und her. Unten fährt ein <b>Band</b> mit Körben vorbei.</li>
+        <li>Tippe aufs Spielfeld (oder <kbd>Leertaste</kbd>), um die Kiste loszulassen. Sie fliegt mit dem Schwung des Pendels weiter – also vorausdenken!</li>
+        <li>Kiste im Korb: 50 Punkte plus bis zu 50, je mittiger sie landet; ein <b>goldener Korb</b> zählt doppelt. Daneben kostet eine Kiste; du hast fünf.</li>
+        <li>Nach je fünf Treffern beginnt eine neue Runde: Pendel und Band werden schneller.</li>
+        <li>Das Spiel endet, wenn alle Kisten verloren sind oder das Zeitlimit abgelaufen ist. Wer die meisten Punkte hat, gewinnt.</li>
+@@game
+    <div class="panel">
+      <div class="hud">
+        <div class="score" id="score">0</div>
+        <div class="meta" id="meta"></div>
+      </div>
+      <!-- tabindex: das Spielfeld kann den Fokus bekommen und empfängt so die Tasten -->
+      <div class="play" id="play" tabindex="0" aria-label="Spielfeld"><canvas id="cv"></canvas></div>
+      <div class="stats">
+        <div><p class="lbl">Kisten</p><div class="val" id="lives">5</div></div>
+        <div><p class="lbl">Treffer</p><div class="val" id="hits">0</div></div>
+        <div><p class="lbl">Runde</p><div class="val" id="round">1</div></div>
+        <div id="timeBox"><p class="lbl">Restzeit</p><div class="val" id="time">0:00</div></div>
+      </div>
+    </div>
+@@js
+{{include:canvas.js}}
+
+/* ===== Pendelgreifer: Logik ===== */
+/* Spielfeld VW × VH Einheiten. Das Pendel hängt am Punkt PIVOT und schwingt mit dem Ausschlag SWING (Bogenmaß).
+   Eine losgelassene Kiste fliegt mit der Geschwindigkeit des Pendelendes weiter und fällt mit G.
+   Das Band läuft auf der Höhe BELT_Y von rechts nach links; die Körbe sind RIM hoch. */
+const VW = 400, VH = 500, PIVOT = [200, 30], ROPE = 120, SWING = 0.95, G = 800, BOX = 24, BELT_Y = 450, RIM = 34;
+const LIVES = 5, PER_ROUND = 5, HIT_POINTS = 50, AIM_POINTS = 50, GOLD_SHARE = 0.2;
+// Spielstärke → Schwingdauer (s), Bandtempo (Einheiten/s) und Korbbreite am Anfang.
+const LEVELS = { 1: { period: 2.6, belt: 45, basket: 84 }, 2: { period: 2.3, belt: 55, basket: 78 }, 3: { period: 2.0, belt: 65, basket: 72 },
+                 4: { period: 1.8, belt: 75, basket: 64 }, 5: { period: 1.6, belt: 85, basket: 58 } };
+
+/* Körbe aus dem Codewort: Abstand zum vorigen Korb (90–220 Einheiten), Breite (etwas Spielraum) und ob golden.
+   Korb k ist für alle mit gleichem Codewort gleich. */
+function makeBasket(word, level, k) {
+  const cfg = LEVELS[level], rnd = seeded("greifer", word, level, k);
+  return { gap: 90 + rnd() * 130, w: cfg.basket * (0.85 + rnd() * 0.3), gold: rnd() < GOLD_SHARE };
+}
+
+// Tempo-Faktor in Runde r (ab 1): je Runde 8 % schneller.
+function roundSpeed(r) { return 1 + 0.08 * (r - 1); }
+
+// Punkte für eine Kiste im Korb: 50 plus bis zu 50 je nach Abstand zur Korbmitte; golden doppelt.
+function catchPoints(off, w, gold) { return (HIT_POINTS + Math.round(AIM_POINTS * Math.max(0, 1 - Math.abs(off) / (w / 2 - BOX / 2)))) * (gold ? 2 : 1); }
+
+const GAME = scoreGame("greifer", "Runde");
+
+/* ===== Pendelgreifer: Oberfläche ===== */
+if (UI) (function () {
+  const { $ } = UI;
+  // phase: Pendelwinkel als Phase (Bogenmaß); box: fliegende Kiste { x, y, vx, vy } oder null; holding: Greifer hält eine Kiste;
+  // baskets: Körbe auf dem Band { x, w, gold, got }; next: Nummer des nächsten Korbs; shift: Bandweg (für die Streifen);
+  // reload: Wartezeit bis zur nächsten Kiste; pops: Punkteanzeigen über den Körben.
+  let word = "", strength = 1, limit = 0, cfg = null, phase = 0, box = null, holding = true, reload = 0, baskets = [], next = 0, shift = 0;
+  let lives = LIVES, hits = 0, round = 1, points = 0, pops = [], playing = false, timeUp = false, t = 0, scale = 1, timeLeft = null, colors = {}, banner = "", bannerT = 0;
+
+  const cv = $("cv"), ctx = cv.getContext("2d"), sparkle = sparks();   // Funken (nur Bild)
+  const loop = gameLoop(step);
+
+  function readColors() {
+    colors = cssColors({ ink: "--ink", panel: "--panel", muted: "--muted", line: "--line", cell: "--cell", accent: "--accent", lamp: "--lamp", ok: "--ok", bad: "--bad", p2: "--p2" });
+  }
+
+  UI.start((p) => {
+    word = p.word; strength = p.level; limit = p.limit; cfg = LEVELS[strength];
+    phase = 0; box = null; holding = false; reload = 1; baskets = []; next = 0; shift = 0; pops = [];
+    lives = LIVES; hits = 0; round = 1; points = 0; t = 0; timeUp = false;
+    fillBelt(60);
+    $("meta").textContent = levelText(strength) + " · " + limitText(limit);
+    $("timeBox").hidden = !limit;
+    timeLeft = limitWatch(limit, $("time"));
+    readColors(); scale = fitCanvas(cv, VW);
+    banner = "Los geht's"; bannerT = 1.2;
+    playing = true;
+    loop.start();
+    $("play").focus();
+  });
+
+  window.addEventListener("resize", () => { if (playing) { scale = fitCanvas(cv, VW); draw(); } });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); if (playing) draw(); });
+
+  // Körbe rechts anhängen, bis das Band ein Stück über den rechten Rand hinaus gefüllt ist (erster Korb bei x0).
+  function fillBelt(x0) {
+    let last = baskets[baskets.length - 1];
+    while (!last || last.x < VW + 200) {
+      const nb = makeBasket(word, strength, next++);
+      const x = last ? last.x + last.w / 2 + nb.gap + nb.w / 2 : x0;
+      baskets.push(last = { x, w: nb.w, gold: nb.gold, got: false });
+    }
+  }
+
+  // Pendelwinkel und Winkelgeschwindigkeit zur aktuellen Phase.
+  const omega = () => (2 * Math.PI * roundSpeed(round)) / cfg.period;
+  const angle = () => SWING * Math.sin(phase);
+  const tip = () => [PIVOT[0] + ROPE * Math.sin(angle()), PIVOT[1] + ROPE * Math.cos(angle())];
+
+  function step(dt) {
+    t += dt;
+    if (timeLeft()) { timeUp = true; return end(); }
+    update(dt);
+    if (playing) draw();
+  }
+
+  function update(dt) {
+    phase += omega() * dt;
+    bannerT -= dt;
+    // Band: Körbe nach links schieben, neue rechts anhängen, verschwundene vergessen.
+    const v = cfg.belt * roundSpeed(round);
+    shift += v * dt;
+    for (const b of baskets) b.x -= v * dt;
+    baskets = baskets.filter((b) => b.x + b.w / 2 > -20);
+    fillBelt(VW);
+    for (const pp of pops) { pp.t -= dt; pp.y -= 30 * dt; }
+    pops = pops.filter((pp) => pp.t > 0);
+    sparkle.update(dt);
+    if (!holding && !box && (reload -= dt) <= 0) holding = lives > 0;
+    if (!box) return;
+    box.vy += G * dt; box.x += box.vx * dt; box.y += box.vy * dt;
+    // Landung: Unterkante der Kiste erreicht den Korbrand – im Korb, wenn sie ganz zwischen die Ränder passt.
+    if (box.y + BOX / 2 >= BELT_Y - RIM) {
+      const b = baskets.find((k) => Math.abs(box.x - k.x) <= k.w / 2 - BOX / 2 && !k.got);
+      if (b) {
+        const gain = catchPoints(box.x - b.x, b.w, b.gold);
+        points += gain; hits++; b.got = true; bump($("score"));
+        pops.push({ x: b.x, y: BELT_Y - RIM - 20, text: "+" + gain, t: 0.9 });
+        sparkle.burst(b.x, BELT_Y - RIM, b.gold ? colors.lamp : colors.ok, b.gold ? 26 : 14, 120, 0.7, 200);
+        SFX.play("coin", b.gold ? 1.3 : 1);
+        if (hits % PER_ROUND === 0) { round++; banner = "Runde " + round; bannerT = 1.2; SFX.play("level"); }
+      } else {
+        lives--;
+        pops.push({ x: clamp(box.x, 30, VW - 30), y: BELT_Y - RIM - 20, text: "daneben", t: 0.9, bad: true });
+        SFX.play("thud"); SFX.play("bad");
+        if (!lives) { box = null; return end(); }
+      }
+      box = null; reload = 0.6;
+    }
+  }
+
+  // Loslassen: Kiste übernimmt Ort und Geschwindigkeit des Pendelendes.
+  function drop() {
+    if (!playing || !holding) return;
+    const a = angle(), w = SWING * Math.cos(phase) * omega(), [x, y] = tip();
+    box = { x, y: y + BOX / 2 + 4, vx: ROPE * Math.cos(a) * w, vy: -ROPE * Math.sin(a) * w };
+    holding = false;
+    SFX.play("drop");
+  }
+
+  // Holzkiste mit Brettern und Querstreben.
+  function drawBox(x, y) {
+    const l = x - BOX / 2, tp = y - BOX / 2;
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,.25)"; ctx.shadowBlur = 6 * scale; ctx.shadowOffsetY = 3 * scale;
+    gradRect(ctx, l, tp, BOX, BOX, colors.p2, 2);
+    ctx.restore();
+    ctx.strokeStyle = shade(colors.p2, -0.45); ctx.lineWidth = 1.5;
+    ctx.strokeRect(l + 0.75, tp + 0.75, BOX - 1.5, BOX - 1.5);
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(l + 3, tp + 3); ctx.lineTo(l + BOX - 3, tp + BOX - 3); ctx.stroke();
+    ctx.strokeStyle = shade(colors.p2, 0.35, 0.6); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(l + 2, tp + BOX / 3); ctx.lineTo(l + BOX - 2, tp + BOX / 3); ctx.moveTo(l + 2, tp + (2 * BOX) / 3); ctx.lineTo(l + BOX - 2, tp + (2 * BOX) / 3); ctx.stroke();
+  }
+
+  // Zeichnen: Schiene, Pendel mit Greifer (und Kiste), fliegende Kiste, Band mit Körben, Punkteanzeigen.
+  function draw() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    gradRect(ctx, 0, PIVOT[1] - 9, VW, 8, "#8a92a8");   // Laufschiene aus Stahl
+    ctx.fillStyle = "rgba(0,0,0,.25)";
+    for (let x = 12; x < VW; x += 40) { ctx.beginPath(); ctx.arc(x, PIVOT[1] - 5, 1.6, 0, 2 * Math.PI); ctx.fill(); }
+    const [tx, ty] = tip();
+    ctx.strokeStyle = shade(colors.muted, -0.2); ctx.lineWidth = 2.5; ctx.setLineDash([3, 2]);   // Kette
+    ctx.beginPath(); ctx.moveTo(PIVOT[0], PIVOT[1]); ctx.lineTo(tx, ty); ctx.stroke();
+    ctx.setLineDash([]);
+    orb(ctx, PIVOT[0], PIVOT[1], 7, "#9aa2b8");
+    // Greifer: zwei Klauen, offen ohne Kiste
+    const open = holding ? 0 : 6;
+    ctx.save(); ctx.translate(tx, ty); ctx.rotate(-angle());
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#5a6278"; ctx.lineWidth = 4.5;
+    ctx.beginPath(); ctx.moveTo(-BOX / 2 - 3 - open, 0); ctx.lineTo(BOX / 2 + 3 + open, 0);
+    ctx.moveTo(-BOX / 2 - 3 - open, 0); ctx.lineTo(-BOX / 2 - 3 - open, 14); ctx.moveTo(BOX / 2 + 3 + open, 0); ctx.lineTo(BOX / 2 + 3 + open, 14); ctx.stroke();
+    ctx.strokeStyle = "#c8d0e0"; ctx.lineWidth = 1.5; ctx.stroke();
+    orb(ctx, 0, 0, 4, holding ? colors.ok : colors.bad);
+    if (holding) drawBox(0, BOX / 2 + 4);
+    ctx.restore();
+    if (box) drawBox(box.x, box.y);
+    // Förderband mit Rollen und laufenden Querstreifen
+    gradRect(ctx, 0, BELT_Y, VW, 14, "#4a5064");
+    ctx.strokeStyle = "rgba(255,255,255,.18)"; ctx.lineWidth = 2;
+    for (let x = -(shift % 24); x < VW; x += 24) { ctx.beginPath(); ctx.moveTo(x, BELT_Y + 1); ctx.lineTo(x + 8, BELT_Y + 13); ctx.stroke(); }
+    for (let x = -(shift % 48) + 24; x < VW + 24; x += 48) orb(ctx, x, BELT_Y + 18, 5, "#8a92a8");
+    for (const b of baskets) {
+      const l = b.x - b.w / 2, r = b.x + b.w / 2, col = b.got ? colors.ok : b.gold ? colors.lamp : "#b07a48";
+      if (b.gold && !b.got) halo(ctx, b.x, BELT_Y - RIM / 2, b.w * 0.8, colors.lamp, 0.35 + 0.15 * Math.sin(t * 5));
+      const g = ctx.createLinearGradient(0, BELT_Y - RIM, 0, BELT_Y);
+      g.addColorStop(0, shade(col, 0.3)); g.addColorStop(1, shade(col, -0.3));
+      ctx.fillStyle = g; ctx.strokeStyle = shade(col, -0.5); ctx.lineWidth = 2.5; ctx.lineJoin = "round";
+      ctx.beginPath(); ctx.moveTo(l, BELT_Y - RIM); ctx.lineTo(l + 6, BELT_Y); ctx.lineTo(r - 6, BELT_Y); ctx.lineTo(r, BELT_Y - RIM); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = shade(col, -0.35, 0.5); ctx.lineWidth = 1;   // Flechtmuster
+      ctx.beginPath();
+      for (let k = 1; k < 3; k++) { const y = BELT_Y - RIM + (k * RIM) / 3, d = (6 * k) / 3; ctx.moveTo(l + d, y); ctx.lineTo(r - d, y); }
+      ctx.stroke();
+      if (b.got) drawBox(b.x, BELT_Y - BOX / 2 - 3);
+    }
+    sparkle.draw(ctx);
+    ctx.font = "800 17px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.lineWidth = 3; ctx.strokeStyle = colors.panel; ctx.lineJoin = "round";
+    for (const pp of pops) { ctx.globalAlpha = Math.min(1, pp.t * 2); ctx.fillStyle = pp.bad ? colors.bad : colors.ok; ctx.strokeText(pp.text, pp.x, pp.y); ctx.fillText(pp.text, pp.x, pp.y); }
+    ctx.globalAlpha = 1;
+    if (bannerT > 0) drawBanner(ctx, banner, VW / 2, VH * 0.45, 20, colors);
+    $("score").textContent = points;
+    $("lives").textContent = lives;
+    $("hits").textContent = hits;
+    $("round").textContent = round;
+  }
+
+  cv.addEventListener("pointerdown", (ev) => { ev.preventDefault(); $("play").focus(); drop(); });
+  $("play").addEventListener("keydown", (ev) => { if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); if (!ev.repeat) drop(); } });
+
+  function end() {
+    if (!playing) return;
+    playing = false;
+    loop.stop();
+    draw();
+    UI.finish({
+      title: (timeUp ? "Zeit abgelaufen – " : "Spiel vorbei – ") + points + " Punkte",
+      text: hits + (hits === 1 ? " Kiste" : " Kisten") + " im Korb. Deine Ergebniszeile:",
+      fields: [levelText(strength), limitText(limit), points + " Punkte", "Runde " + round],
+      delay: 800,
+    });
+  }
+})();

@@ -1,0 +1,262 @@
+@@title Neunerfeld
+@@sub Ein Zahlen-Rätsel.
+@@known Sudoku
+@@genre Logik
+@@css
+  /* Raster 9×9 aus Feldknöpfen; dicke Linien zwischen den 3×3-Blöcken (.br = rechts, .bb = unten).
+     .given = vorgegeben, .sel = ausgewählt, .peer = gleiche Zeile/Spalte/Block, .same = gleiche Ziffer,
+     .bad = Ziffer doppelt in Zeile, Spalte oder Block. Darunter die Ziffernleiste (.full = alle 9 gesetzt).
+     Nach dem Spiel: .new = richtig ergänzt, .miss = falsch oder leer (mit der richtigen Ziffer). */
+  .sudoku { display: grid; grid-template-columns: repeat(9, 1fr); width: min(100%, 450px); margin: 0 auto; outline: none;
+    border: 3px solid var(--ink); border-radius: 10px; overflow: hidden; background: var(--line); gap: 1px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, .12); user-select: none; -webkit-user-select: none; }
+  .sudoku .cell { aspect-ratio: 1; padding: 0; border: 0; border-radius: 0; min-width: 0; touch-action: manipulation;
+    font: 700 clamp(1rem, 5.4vw, 1.6rem)/1 ui-monospace, Consolas, monospace; color: var(--accent);
+    background: var(--panel); box-shadow: none; transition: background .1s; }
+  .sudoku .cell:hover:not(:disabled) { transform: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent); }
+  .sudoku .cell:active:not(:disabled) { transform: none; }
+  .sudoku .br { border-right: 3px solid var(--ink); } .sudoku .bb { border-bottom: 3px solid var(--ink); }
+  .sudoku .given { color: var(--ink); background: linear-gradient(160deg, var(--cell), color-mix(in srgb, var(--accent) 6%, var(--well))); }
+  .sudoku .peer { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+  .sudoku .given.peer { background: color-mix(in srgb, var(--accent) 12%, var(--well)); }
+  .sudoku .same { background: color-mix(in srgb, var(--accent) 24%, var(--panel)); }
+  .sudoku .sel { background: color-mix(in srgb, var(--accent) 34%, var(--panel)); box-shadow: inset 0 0 0 2px var(--accent); }
+  .sudoku .bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, var(--panel)); }
+  .sudoku.solved .cell:not(.given) { color: var(--ok); }
+  .sudoku.solved { border-color: var(--ok); box-shadow: 0 0 22px color-mix(in srgb, var(--ok) 40%, transparent); }
+  .sudoku .new { color: var(--ok); } .sudoku .miss { color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, var(--panel)); }
+  .sudoku.mini { width: min(100%, 300px); border-width: 2px; }
+  .sudoku.mini .br { border-right-width: 2px; } .sudoku.mini .bb { border-bottom-width: 2px; }
+  .sudoku.mini .cell { font-size: clamp(.75rem, 3.6vw, 1rem); display: flex; align-items: center; justify-content: center; }
+  .digits { display: grid; grid-template-columns: repeat(10, 1fr); gap: 5px; width: min(100%, 450px); margin: 14px auto 0; }
+  .digits button { padding: 10px 0; font: 700 1.15rem/1 ui-monospace, Consolas, monospace; touch-action: manipulation;
+    box-shadow: inset 0 -3px 0 rgba(0, 0, 0, .08), 0 2px 4px rgba(0, 0, 0, .08); }
+  .digits button.full { opacity: .3; }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 8 Min), 2. Spielstärke (Zahl der vorgegebenen Ziffern).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in neunerfeld.txt. -->
+{{levels:42 Ziffern vorgegeben|38 Ziffern vorgegeben|34 Ziffern vorgegeben|30 Ziffern vorgegeben|27 Ziffern vorgegeben}}
+{{limit:8}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (38 Ziffern vorgegeben)}}
+@@rules
+        <li>Fülle das Feld mit den Ziffern <b>1 bis 9</b>: In jeder <b>Zeile</b>, jeder <b>Spalte</b> und jedem dick umrandeten
+          <b>3×3-Block</b> kommt jede Ziffer genau einmal vor.</li>
+        <li>Feld antippen, dann unten die Ziffer wählen (oder Ziffer auf der Tastatur tippen). <kbd>⌫</kbd> bzw. <kbd>Entf</kbd> löscht,
+          Pfeiltasten wechseln das Feld.</li>
+        <li>Steht eine Ziffer doppelt in Zeile, Spalte oder Block, wird sie rot. Es gibt genau eine Lösung.</li>
+        <li>Wer am schnellsten fertig ist, gewinnt. Ohne Lösung zählt, wie viele Felder richtig sind.</li>
+@@game
+    <!-- Kopf mit Uhr und Zahl der noch leeren Felder; darunter das Raster (per JS erzeugt, tabindex
+         für die Tastatur) und die Ziffernleiste 1–9 und ⌫. -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Leer: <b id="open">0</b></div>
+      </div>
+      <div class="sudoku" id="grid" tabindex="0" aria-label="Spielfeld"></div>
+      <div class="digits" id="digits"></div>
+    </div>
+@@js
+/* ===== Neunerfeld: Logik ===== */
+// Spielstärke → Zahl der vorgegebenen Ziffern (weniger = schwerer). Bleibt beim Wegnehmen
+// nicht mehr eindeutig lösbar, hört der Generator auch mit ein paar Ziffern mehr auf.
+const LEVELS = { 1: 42, 2: 38, 3: 34, 4: 30, 5: 27 };
+
+// Felder 0 … 80 zeilenweise; Zeile, Spalte und Block eines Feldes.
+const rowOf = (i) => Math.floor(i / 9), colOf = (i) => i % 9;
+const boxOf = (i) => Math.floor(rowOf(i) / 3) * 3 + Math.floor(colOf(i) / 3);
+// Die 20 „Nachbarn“ jedes Feldes (gleiche Zeile, Spalte oder Block), einmal vorausberechnet.
+const PEERS = Array.from({ length: 81 }, (_, i) => [...Array(81).keys()].filter((j) => j !== i &&
+  (rowOf(j) === rowOf(i) || colOf(j) === colOf(i) || boxOf(j) === boxOf(i))));
+
+// Erlaubte Ziffern für Feld i als Bitmaske (Bit d = Ziffer d frei).
+function candidates(g, i) {
+  let m = 0x3fe;
+  for (const j of PEERS[i]) if (g[j]) m &= ~(1 << g[j]);
+  return m;
+}
+
+// Lösungen zählen (höchstens bis limit): immer das Feld mit den wenigsten Möglichkeiten zuerst.
+function countSolutions(g, limit) {
+  let best = -1, bm = 0, bc = 10;
+  for (let i = 0; i < 81; i++) {
+    if (g[i]) continue;
+    const m = candidates(g, i), c = popcount(m);
+    if (c < bc) { best = i; bm = m; bc = c; if (!c) return 0; }
+  }
+  if (best < 0) return 1;
+  let n = 0;
+  for (let d = 1; d <= 9 && n < limit; d++) {
+    if (!(bm & (1 << d))) continue;
+    g[best] = d; n += countSolutions(g, limit - n); g[best] = 0;
+  }
+  return n;
+}
+function popcount(m) { let c = 0; while (m) { c += m & 1; m >>= 1; } return c; }
+
+// Vollständig gefülltes Feld: der Reihe nach füllen, Ziffern je Feld in zufälliger Reihenfolge probieren.
+function fullGrid(rnd) {
+  const g = new Array(81).fill(0);
+  const fill = (i) => {
+    if (i === 81) return true;
+    for (const d of shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9], rnd)) {
+      if (!(candidates(g, i) & (1 << d))) continue;
+      g[i] = d;
+      if (fill(i + 1)) return true;
+    }
+    g[i] = 0;
+    return false;
+  };
+  fill(0);
+  return g;
+}
+
+// Rätsel aus dem Codewort: volle Lösung, dann in zufälliger Reihenfolge Ziffern wegnehmen,
+// solange es genau eine Lösung gibt und noch mehr als LEVELS[level] Ziffern stehen.
+function generate(word, level) {
+  const rnd = seeded("neunerfeld", word, level), sol = fullGrid(rnd), puz = sol.slice();
+  let givens = 81;
+  for (const i of shuffle([...Array(81).keys()], rnd)) {
+    if (givens <= LEVELS[level]) break;
+    const v = puz[i];
+    puz[i] = 0;
+    if (countSolutions(puz.slice(), 2) === 1) givens--; else puz[i] = v;
+  }
+  return { sol, puz };
+}
+
+// Felder, deren Ziffer in Zeile, Spalte oder Block doppelt vorkommt.
+function conflicts(g) {
+  const bad = new Set();
+  for (let i = 0; i < 81; i++) if (g[i] && PEERS[i].some((j) => g[j] === g[i])) bad.add(i);
+  return bad;
+}
+
+/* Beschreibung für common.js. Ergebniszeile: Stärke | Limit | gelöst/nicht gelöst | r/n Felder richtig.
+   Rangliste: Gelöste zuerst nach Zeit, sonst mehr richtige Felder. */
+const GAME = {
+  id: "neunerfeld",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 4) return null;
+    const level = parseLevel(f[0]), limit = parseLimit(f[1]), s = parseSolved(f[2]), ok = parseRatio(f[3], "Felder richtig");
+    return level && limit !== null && s && ok ? { level, limit, ...s, right: ok[0], total: ok[1] } : null;
+  },
+  group: (r) => levelText(r.level) + " · " + limitText(r.limit),
+  compare: (a, b) => (b.solved - a.solved) || (a.solved ? a.tenths - b.tenths : b.right - a.right),
+  columns: ["Zeit", "Richtig"],
+  cells: (r) => [r.solved ? fmtTenths(r.tenths) : "nicht gelöst", r.right + "/" + r.total],
+};
+
+/* ===== Neunerfeld: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // R: Rätsel { sol, puz }; g: aktuelle Ziffern (0 = leer); cells: die 81 Knöpfe; sel: ausgewähltes Feld;
+  // digitBtns: Ziffernleiste (Index 0 = ⌫); bad: Felder mit Widerspruch.
+  let R = null, g = [], cells = [], sel = -1, digitBtns = [], clk = null, playing = false, bad = new Set();
+
+  // Raster aufbauen (auch für die Lösung nach dem Spiel): Knöpfe mit Klassen für die Blockgrenzen.
+  function grid(box, values, cls) {
+    box.replaceChildren();
+    return values.map((v, i) => {
+      const c = el("button", "cell" + (colOf(i) % 3 === 2 && colOf(i) < 8 ? " br" : "") + (rowOf(i) % 3 === 2 && rowOf(i) < 8 ? " bb" : "")
+        + (cls ? " " + cls(i) : ""), v ? String(v) : "");
+      box.appendChild(c);
+      return c;
+    });
+  }
+
+  // Start: Rätsel erzeugen, Raster und Ziffernleiste aufbauen, Uhr starten.
+  UI.start((p) => {
+    R = generate(p.word, p.level);
+    g = R.puz.slice(); sel = -1; bad = new Set();
+    $("meta").textContent = levelText(p.level) + " · " + limitText(p.limit);
+    $("grid").classList.remove("solved");
+    cells = grid($("grid"), g, (i) => (R.puz[i] ? "given" : ""));
+    cells.forEach((c, i) => {
+      c.setAttribute("aria-label", "Zeile " + (rowOf(i) + 1) + ", Spalte " + (colOf(i) + 1));
+      c.addEventListener("click", () => { if (playing) { select(i); SFX.play("tick", 0.8); } });
+    });
+    digitBtns = ["⌫", 1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => {
+      const b = el("button", "", String(d));
+      b.setAttribute("aria-label", d === "⌫" ? "Löschen" : "Ziffer " + d);
+      b.addEventListener("click", () => put(d === "⌫" ? 0 : d));
+      return b;
+    });
+    $("digits").replaceChildren(...digitBtns.slice(1), digitBtns[0]);
+    draw();
+    playing = true;
+    clk = UI.clock($("clock"), p.limit, () => end(false));
+    select(R.puz.indexOf(0));
+    $("grid").focus();
+  });
+
+  function select(i) { sel = i; draw(); }
+
+  // Ziffer d (0 = löschen) ins ausgewählte Feld; vorgegebene Felder bleiben fest.
+  function put(d) {
+    if (!playing || sel < 0 || R.puz[sel] || g[sel] === d) return;
+    const before = bad.size;
+    g[sel] = d;
+    bad = conflicts(g);
+    draw();
+    if (bad.size > before) SFX.play("bad");
+    else if (d && unitDone(sel)) SFX.play("good", 1 + 0.05 * (81 - g.filter((v) => !v).length) / 9);
+    else SFX.play(d ? "tap" : "drop", d ? 0.8 + d * 0.06 : 1);
+    if (g.every((v, i) => v === R.sol[i])) end(true);
+  }
+
+  // Ist durch Feld i eine Zeile, Spalte oder ein Block vollständig und ohne Widerspruch geworden?
+  function unitDone(i) {
+    const units = [(j) => rowOf(j) === rowOf(i), (j) => colOf(j) === colOf(i), (j) => boxOf(j) === boxOf(i)];
+    return units.some((inUnit) => [...Array(81).keys()].filter(inUnit).every((j) => g[j] && !bad.has(j)));
+  }
+
+  // Raster anzeigen: Ziffern, Auswahl mit Zeile/Spalte/Block, gleiche Ziffern, Widersprüche; Ziffernleiste.
+  function draw() {
+    const sv = sel >= 0 ? g[sel] : 0;
+    cells.forEach((c, i) => {
+      c.textContent = g[i] ? String(g[i]) : "";
+      c.classList.toggle("sel", i === sel);
+      c.classList.toggle("peer", sel >= 0 && i !== sel && PEERS[sel].includes(i));
+      c.classList.toggle("same", !!sv && i !== sel && g[i] === sv);
+      c.classList.toggle("bad", bad.has(i));
+    });
+    for (let d = 1; d <= 9; d++) digitBtns[d].classList.toggle("full", g.filter((v) => v === d).length >= 9);
+    $("open").textContent = g.filter((v) => !v).length;
+  }
+
+  // Tastatur: Ziffern setzen, ⌫/Entf/0 löschen, Pfeiltasten bewegen die Auswahl.
+  $("grid").addEventListener("keydown", (ev) => {
+    if (!playing) return;
+    const moves = { ArrowUp: -9, ArrowDown: 9, ArrowLeft: -1, ArrowRight: 1 };
+    if (/^[1-9]$/.test(ev.key)) put(Number(ev.key));
+    else if (["Backspace", "Delete", "0", " "].includes(ev.key)) put(0);
+    else if (ev.key in moves) {
+      const i = sel < 0 ? 0 : sel, d = moves[ev.key];
+      if ((d === -1 && colOf(i) === 0) || (d === 1 && colOf(i) === 8) || i + d < 0 || i + d > 80) return;
+      select(i + d);
+    } else return;
+    ev.preventDefault();
+  });
+
+  // Spielende: Lösung zeigen – grün richtig ergänzt, rot falsch oder leer gelassen.
+  function end(solved) {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player;
+    const open = R.puz.filter((v) => !v).length, right = g.filter((v, i) => !R.puz[i] && v === R.sol[i]).length;
+    sel = -1; draw();
+    if (solved) $("grid").classList.add("solved");
+    const sol = el("div", "sudoku mini");
+    grid(sol, R.sol, (i) => (R.puz[i] ? "given" : g[i] === R.sol[i] ? "new" : "miss")).forEach((c) => (c.disabled = true));
+    UI.finish({
+      title: solved ? "Gelöst in " + fmtTenths(t) + "!" : "Zeit abgelaufen",
+      ok: solved,
+      text: (solved ? "" : right + " von " + open + " Feldern richtig. ") + "Deine Ergebniszeile:",
+      fields: [levelText(p.level), limitText(p.limit), solvedText(solved, t), right + "/" + open + " Felder richtig"],
+      extra: solved ? null : UI.solution("Lösung", "Grün: richtig ausgefüllt, rot: falsch oder leer gelassen.", sol),
+      delay: solved ? 1100 : 400,
+    });
+  }
+})();

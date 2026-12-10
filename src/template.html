@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="de" data-genre="{{genre}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<!--
+  {{title}} – {{sub}} (Genre: {{genre}})
+  Eine einzige Datei: keine Netzwerkzugriffe, kein localStorage, keine Cookies.
+  Das Codewort legt alle Einstellungen fest (siehe {{id}}.txt): gleiches Codewort = gleiches Spiel für alle.
+  Erzeugt mit build.py aus src/ – Änderungen dort machen, nicht hier.
+
+  Aufbau dieser Datei:
+    <style>   gemeinsames CSS (src/common.css), danach das CSS des Spiels
+    <main>    vier Abschnitte, von denen immer genau einer sichtbar ist:
+                setup  – Startseite mit Name, Codewort und Regeln
+                game   – das Spielfeld
+                done   – Ergebnis mit Ergebniszeile zum Kopieren
+                verify – Prüfseite für die Moderation (Rangliste)
+    <script>  gemeinsamer Code (src/common.js), danach der Code des Spiels
+              (Teil „Logik“ ohne DOM, Teil „Oberfläche“ mit DOM)
+
+  Ablauf: Klick auf „Start“ → common.js prüft Name und Codewort, liest die
+  Ziffern (Zeitlimit, Spielstärke …) und ruft die Startfunktion des Spiels
+  auf. Am Ende ruft das Spiel UI.finish() auf; das erzeugt die
+  Ergebniszeile mit Prüfcode und zeigt den Abschnitt „done“.
+
+  Dauerbetrieb: Aufruf mit „?dauer“ (z. B. spiel.html?dauer). Dann steht im
+  Ergebnis zusätzlich „Nächstes Spiel“; der Knopf führt zurück zur Startseite
+  (Name geleert, Codewort bleibt), damit die nächste Person spielen kann.
+-->
+<style>
+{{common_css}}
+{{css}}
+</style>
+</head>
+<body>
+<!-- Ton an/aus (siehe SFX in common.js) -->
+<button class="sound" id="sfxBtn" aria-pressed="true" title="Ton an/aus">🔊</button>
+<main>
+  <h1>{{title}}</h1>
+  <p class="sub"><span class="genre">{{genre}}</span> {{sub}}</p>
+
+  <!-- Einstieg: Name und Codewort eingeben, Regeln lesen, starten -->
+  <section id="setup">
+    <div class="panel">
+      <label for="name">Dein Name</label>
+      <input id="name" type="text" maxlength="40" autocomplete="off">
+
+      <label for="word">Codewort</label>
+      <input id="word" type="text" maxlength="40" autocomplete="off">
+      <p class="hint">Wird im Meeting bekanntgegeben. Gleiches Wort ergibt für alle dasselbe Spiel.</p>
+      <!-- Spielspezifische Angaben; bei Spielen mit Zeitlimit steht hier ein
+           verstecktes Element id="limit" mit dem Standard-Zeitlimit. -->
+{{setup}}
+      <p class="err" id="setupErr"></p>
+      <div class="row"><button class="primary" id="startBtn">Start</button></div>
+    </div>
+
+    <!-- Regeln: die ersten Punkte kommen aus dem Spiel, der letzte gilt für alle -->
+    <div class="panel">
+      <strong>So geht's</strong>
+      <ul class="rules">
+{{rules}}
+        <li>Am Ende bekommst du eine Ergebniszeile, die du dort einfügst, wo die Ergebnisse gesammelt werden. Jeder spielt nur einmal.</li>
+      </ul>
+    </div>
+    <p><button class="linkish" data-show="verify">Ergebnisse prüfen und Rangliste erstellen (für die Moderation)</button></p>
+{{links}}
+  </section>
+
+  <!-- Spiel: Inhalt kommt vollständig aus dem Abschnitt @@game des Spiels -->
+  <section id="game" hidden>
+{{game}}
+  </section>
+
+  <!-- Ergebnis: von UI.finish() gefüllt -->
+  <section id="done" hidden>
+    <div class="panel">
+      <p class="big" id="doneTitle"></p>
+      <p id="doneText"></p>
+      <!-- Ergebniszeile „Name | Rätsel <wort> | Felder … | Prüfcode“ -->
+      <div class="result" id="resultLine"></div>
+      <!-- „Nächstes Spiel“ nur im Dauerbetrieb (Aufruf mit ?dauer), siehe common.js -->
+      <div class="row"><button class="primary" id="copyBtn">Kopieren</button>
+        <button id="nextBtn" hidden>Nächstes Spiel</button></div>
+      <p class="hint" id="copyHint"></p>
+      <!-- Platz für die Lösung o. Ä. (Parameter extra von UI.finish) -->
+      <div id="doneExtra"></div>
+    </div>
+  </section>
+
+  <!-- Prüfen: Moderation fügt die gesammelten Zeilen ein; common.js prüft
+       die Prüfcodes und baut die Rangliste je Codewort und Einstellung -->
+  <section id="verify" hidden>
+    <div class="panel">
+      <strong>Ergebnisse prüfen</strong>
+      <p class="hint">Kopiere die gesammelten Ergebniszeilen (Tabelle, Chat oder Kommentare) hier hinein.
+        Jede Ergebniszeile wird geprüft, gültige Ergebnisse werden je Codewort und Einstellung sortiert.</p>
+      <textarea id="verifyIn" spellcheck="false"></textarea>
+      <div class="row"><button class="primary" id="verifyBtn">Prüfen</button>
+        <button data-show="setup">Zurück</button></div>
+      <div id="verifyOut"></div>
+    </div>
+  </section>
+{{extra}}
+</main>
+
+<script>
+{{common_js}}
+
+{{js}}
+</script>
+</body>
+</html>

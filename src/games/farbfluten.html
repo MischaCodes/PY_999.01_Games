@@ -1,0 +1,195 @@
+@@title Farbfluten
+@@sub Ein Flut-Rätsel.
+@@known Flood-It
+@@genre Logik
+@@css
+  /* Spielfeld: Raster aus farbigen Quadraten (Spaltenzahl setzt das Script).
+     .own = gehört schon zur eigenen Fläche (von links oben aus). Darunter die Farbknöpfe;
+     .cur = aktuelle Farbe der eigenen Fläche (gesperrt). .steps = Lösungsweg mit Nummern. */
+  .board { display: grid; max-width: 440px; margin: 0 auto; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); touch-action: manipulation; }
+  .board div { aspect-ratio: 1; }
+  .board .own { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .35); }
+  .colors { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 14px; }
+  .colors button { width: 52px; height: 44px; padding: 0; border: 2px solid transparent; }
+  .colors button.cur { border-color: var(--ink); opacity: .35; }
+  .steps { display: flex; flex-wrap: wrap; gap: 6px; counter-reset: step; }
+  .steps span { width: 34px; height: 30px; border-radius: 6px; display: flex; align-items: center; justify-content: center;
+    color: #fff; font-weight: 700; font-size: .85rem; text-shadow: 0 0 3px rgba(0, 0, 0, .6); }
+  .steps span::before { counter-increment: step; content: counter(step); }
+  /* Aufwertung: Felder mit leichtem Glanz, Farbknöpfe als Edelsteine */
+  .board { box-shadow: 0 4px 16px rgba(0, 0, 0, .15); border-radius: 12px; }
+  .board div { box-shadow: inset 1px 1px 0 rgba(255, 255, 255, .22), inset -1px -1px 0 rgba(0, 0, 0, .12); transition: background .25s; }
+  .board .own { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .35), inset 0 0 8px rgba(255, 255, 255, .25); }
+  .colors button { border-radius: 12px; box-shadow: inset 0 2px 0 rgba(255, 255, 255, .35), inset 0 -3px 0 rgba(0, 0, 0, .2), 0 3px 8px rgba(0, 0, 0, .18); }
+  .colors button:hover:not(:disabled) { transform: translateY(-2px) scale(1.05); }
+@@setup
+<!-- Ziffern im Codewort: 1. Zeitlimit (Standard 3 Min), 2. Spielstärke (Feldgröße und Farbanzahl).
+     Die {{…}}-Angaben wertet build.py aus; sie erscheinen nur in farbfluten.txt. -->
+{{levels:10×10 · 4 Farben|12×12 · 5 Farben|14×14 · 6 Farben|16×16 · 6 Farben|18×18 · 6 Farben}}
+{{limit:3}}
+{{example:Kaf5fe2e|Zeitlimit 5 Minuten, Stärke 2 (12×12 · 5 Farben)}}
+@@rules
+        <li>Deine Fläche beginnt links oben. Wähle eine Farbe (Knopf oder Feld antippen): deine Fläche nimmt sie an und schluckt alle angrenzenden Felder dieser Farbe.</li>
+        <li>Ziel: das ganze Feld in einer Farbe.</li>
+        <li>Es gewinnt, wer <b>die wenigsten Züge</b> braucht; bei Gleichstand die kürzere Zeit. Als Vergleich steht dabei, wie viele Züge eine einfache Computerstrategie braucht.</li>
+@@game
+    <!-- Kopf mit Uhr, eigenen Zügen und den Zügen des Computers als Vergleich;
+         darunter Spielfeld und Farbknöpfe (beides per JS erzeugt). -->
+    <div class="panel">
+      <div class="hud">
+        <div class="clock" id="clock">0:00</div>
+        <div class="meta"><span id="meta"></span><br>Züge: <b id="moves">0</b> · Computer: <b id="ref"></b></div>
+      </div>
+      <div class="board" id="board"></div>
+      <div class="colors" id="colors"></div>
+    </div>
+@@js
+/* ===== Farbfluten: Logik ===== */
+// Spielstärke → Kantenlänge n und Anzahl der Farben k.
+const LEVELS = { 1: { n: 10, k: 4 }, 2: { n: 12, k: 5 }, 3: { n: 14, k: 6 }, 4: { n: 16, k: 6 }, 5: { n: 18, k: 6 } };
+// Namen der Farben --p1 … --p6 (für Screenreader und Tooltip).
+const COLOR_NAMES = ["Blau", "Orange", "Grün", "Gelb", "Lila", "Rot"];
+
+// Eigene Fläche: alle mit links oben verbundenen Felder gleicher Farbe.
+// Das Feld b ist eine Liste von n×n Farbnummern, zeilenweise. Suche per Stapel (Flood Fill)
+// über waagrechte und senkrechte Nachbarn.
+function region(b, n) {
+  const col = b[0], seen = new Set([0]), q = [0];
+  while (q.length) {
+    const i = q.pop(), r = Math.floor(i / n), c = i % n;
+    for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const rr = r + dr, cc = c + dc, j = rr * n + cc;
+      if (rr >= 0 && rr < n && cc >= 0 && cc < n && !seen.has(j) && b[j] === col) { seen.add(j); q.push(j); }
+    }
+  }
+  return seen;
+}
+
+// Ein Zug: die ganze eigene Fläche bekommt die neue Farbe und verbindet sich so mit gleichfarbigen Nachbarn.
+function flood(b, n, color) { for (const i of region(b, n)) b[i] = color; }
+
+// Vergleichswert: immer die Farbe, die die Fläche am stärksten wachsen lässt; liefert die Farbfolge.
+// Gierig = nur einen Zug vorausschauen; das ist nicht immer optimal, aber ein fairer Maßstab.
+function greedyMoves(board, n, k) {
+  const b = board.slice(), steps = [];
+  while (region(b, n).size < n * n) {
+    let best = -1, bestSize = -1;
+    for (let c = 0; c < k; c++) {
+      if (c === b[0]) continue;
+      const t = b.slice(); flood(t, n, c);
+      const s = region(t, n).size;
+      if (s > bestSize) { best = c; bestSize = s; }
+    }
+    flood(b, n, best);
+    steps.push(best);
+  }
+  return steps;
+}
+
+// Zufälliges Feld aus Codewort und Stärke; ref = Zugzahl des Computers als Vergleich.
+function generate(word, level) {
+  const { n, k } = LEVELS[level], rnd = seeded("farbfluten", word, level);
+  const board = Array.from({ length: n * n }, () => randInt(rnd, k));
+  const way = greedyMoves(board, n, k);
+  return { n, k, board, way, ref: way.length };
+}
+
+/* Beschreibung für common.js. Ergebniszeile: Stärke | Limit | fertig bzw. x % geflutet | n Züge | Zeit.
+   Rangliste: Fertige vor Unfertigen, dann größerer Anteil, dann weniger Züge, dann kürzere Zeit. */
+const GAME = {
+  id: "farbfluten",
+  levels: 5,
+  parse(f) {
+    if (f.length !== 5) return null;
+    const level = parseLevel(f[0]), limit = parseLimit(f[1]), moves = parseCount(f[3], "Züge"), tenths = parseTenths(f[4]);
+    const pct = f[2] === "fertig" ? 100 : parseCount(f[2], "% geflutet");
+    return level && limit !== null && pct !== null && moves !== null && tenths !== null
+      ? { level, limit, solved: f[2] === "fertig", pct, moves, tenths } : null;
+  },
+  group: (r) => levelText(r.level) + " · " + limitText(r.limit),
+  compare: (a, b) => (b.solved - a.solved) || (b.pct - a.pct) || (a.moves - b.moves) || (a.tenths - b.tenths),
+  columns: ["Ergebnis", "Züge", "Zeit"],
+  cells: (r) => [r.solved ? "fertig" : r.pct + " %", String(r.moves), fmtTenths(r.tenths)],
+};
+
+/* ===== Farbfluten: Oberfläche ===== */
+if (UI) (function () {
+  const { $, el } = UI;
+  // board: aktuelles Feld; cells: die Quadrate im DOM; btns: Farbknöpfe.
+  let puz = null, board = [], cells = [], btns = [], clk = null, moves = 0, playing = false;
+  const colorVar = (c) => "var(--p" + (c + 1) + ")";
+
+  // Start: Feld erzeugen, Raster und Farbknöpfe aufbauen, Uhr starten.
+  // Ein Klick auf ein Feld wählt dessen Farbe – genauso wie der Farbknopf.
+  UI.start((p) => {
+    puz = generate(p.word, p.level);
+    board = puz.board.slice();
+    moves = 0;
+    $("moves").textContent = "0";
+    $("ref").textContent = puz.ref;
+    $("meta").textContent = levelText(p.level) + " · " + limitText(p.limit);
+    const b = $("board");
+    b.replaceChildren();
+    b.style.gridTemplateColumns = "repeat(" + puz.n + ", 1fr)";
+    cells = board.map((_, i) => {
+      const c = el("div");
+      c.addEventListener("click", () => pick(board[i]));
+      b.appendChild(c);
+      return c;
+    });
+    const cb = $("colors");
+    cb.replaceChildren();
+    btns = [];
+    for (let c = 0; c < puz.k; c++) {
+      const bt = el("button");
+      bt.style.background = colorVar(c);
+      bt.setAttribute("aria-label", COLOR_NAMES[c]);
+      bt.addEventListener("click", () => pick(c));
+      cb.appendChild(bt);
+      btns.push(bt);
+    }
+    draw();
+    playing = true;
+    clk = UI.clock($("clock"), p.limit, () => end(false));
+  });
+
+  // Farben und eigene Fläche anzeigen; liefert die Größe der eigenen Fläche.
+  function draw() {
+    const own = region(board, puz.n);
+    cells.forEach((c, i) => { c.style.background = colorVar(board[i]); c.classList.toggle("own", own.has(i)); });
+    btns.forEach((b, c) => { b.classList.toggle("cur", c === board[0]); b.disabled = c === board[0]; });
+    return own.size;
+  }
+
+  // Farbe c wählen: fluten, Zug zählen, fertig wenn das ganze Feld eine Fläche ist.
+  function pick(c) {
+    if (!playing || c === board[0]) return;
+    flood(board, puz.n, c);
+    $("moves").textContent = ++moves;
+    SFX.play("whoosh", 1.4);
+    if (draw() === board.length) end(true);
+  }
+
+  // Spielende: Anteil der eigenen Fläche berechnen, Lösungsweg des Computers als Farbfolge zeigen.
+  function end(solved) {
+    if (!playing) return;
+    playing = false;
+    const t = clk.stop(), p = UI.player;
+    const pct = Math.floor((100 * region(board, puz.n).size) / board.length);
+    const steps = el("div", "steps");
+    for (const c of puz.way) {
+      const s = steps.appendChild(el("span"));
+      s.style.background = colorVar(c);
+      s.title = COLOR_NAMES[c];
+    }
+    steps.setAttribute("aria-label", puz.way.map((c) => COLOR_NAMES[c]).join(", "));
+    UI.finish({
+      title: solved ? "Geschafft in " + moves + " Zügen!" : "Zeit abgelaufen",
+      ok: solved,
+      text: (solved ? "Zeit " + fmtTenths(t) + ", der Computer braucht " + puz.ref + " Züge. " : pct + " % geflutet. ") + "Deine Ergebniszeile:",
+      fields: [levelText(p.level), limitText(p.limit), solved ? "fertig" : pct + " % geflutet", moves + " Züge", fmtTenths(t)],
+      extra: UI.solution("Lösungsweg des Computers", puz.ref + " Züge, der Reihe nach diese Farben wählen:", steps),
+      delay: solved ? 900 : 400,
+    });
+  }
+})();
