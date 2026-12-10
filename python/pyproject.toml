@@ -1,7 +1,7 @@
 [project]
 name = "spiele"
 version = "0.1.0"
-description = "Python-Fassung der Spiele aus P999.01_Games (gleiche Codewörter und Prüfcodes wie im Browser)"
+description = "Python-Fassung der Spiele aus PY_999.01_Games (gleiche Codewörter und Prüfcodes wie im Browser)"
 requires-python = ">=3.14"
 dependencies = ["PySide6"]
 

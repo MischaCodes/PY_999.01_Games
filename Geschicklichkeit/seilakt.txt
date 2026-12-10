@@ -32,7 +32,7 @@ Dauerbetrieb
   „Nächstes Spiel“ zurück zur Startseite (Name geleert, Codewort bleibt).
   Ohne „?dauer“ endet das Spiel wie gewohnt mit dem Ergebnis.
 
-Aufruf aus dem Terminal (im Projektordner P999.01_Games)
+Aufruf aus dem Terminal (im Projektordner PY_999.01_Games)
   Windows und Linux mit Python (unter Linux python3 statt py):
     py start.py seilakt
     py start.py seilakt --dauer

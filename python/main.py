@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Python-Fassung der Spiele aus P999.01_Games – Windows 11 und Linux.
+"""Python-Fassung der Spiele aus PY_999.01_Games – Windows 11 und Linux.
 
-Aufruf (im Ordner P999.01_Games/python, mit dem venv):
+Aufruf (im Ordner PY_999.01_Games/python, mit dem venv):
     Windows:  .venv\\Scripts\\python main.py              Spielauswahl
               .venv\\Scripts\\python main.py quiz         ein Spiel direkt
               .venv\\Scripts\\python main.py quiz --dauer Dauerbetrieb („Nächstes Spiel“)

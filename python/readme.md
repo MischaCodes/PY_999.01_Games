@@ -1,6 +1,6 @@
 # Spiele in Python
 
-Python-Fassung der Spiele aus `P999.01_Games` mit PySide6. Sie läuft unter Windows 11 und
+Python-Fassung der Spiele aus `PY_999.01_Games` mit PySide6. Sie läuft unter Windows 11 und
 Linux. Die HTML-Fassung (`../<Genre>/<id>.html`, gebaut mit `../build.py`) bleibt
 unverändert daneben bestehen.
 

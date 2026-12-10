@@ -73,7 +73,7 @@ Dauerbetrieb
   „Nächstes Spiel“ zurück zur Startseite (Name geleert, Codewort bleibt).
   Ohne „?dauer“ endet das Spiel wie gewohnt mit dem Ergebnis.
 
-Aufruf aus dem Terminal (im Projektordner P999.01_Games)
+Aufruf aus dem Terminal (im Projektordner PY_999.01_Games)
   Windows und Linux mit Python (unter Linux python3 statt py):
     py start.py {id}
     py start.py {id} --dauer
@@ -389,7 +389,7 @@ OVERVIEW_HTML = """<!doctype html>
     <p class="hint">„… · Dauer“ unten in jeder Kachel öffnet das Spiel im Dauerbetrieb (Aufruf mit „?dauer“). Dann führt der Knopf „Nächstes Spiel“ nach dem Ergebnis zurück zur Startseite
       (Name geleert, Codewort bleibt), z. B. für einen Stand, an dem nacheinander gespielt wird.
       Ohne „?dauer“ endet das Spiel wie gewohnt mit dem Ergebnis.</p>
-    <p class="hint">Aus dem Terminal (im Projektordner P999.01_Games) mit Python, unter Windows
+    <p class="hint">Aus dem Terminal (im Projektordner PY_999.01_Games) mit Python, unter Windows
       und Linux gleich (unter Linux <code>python3</code> statt <code>py</code>):
       Übersicht <code>py start.py</code>,
       ein Spiel <code>py start.py quiz</code>,
@@ -451,7 +451,7 @@ def overview():
             "  „Nächstes Spiel“ zurück zur Startseite (Name geleert, Codewort bleibt).",
             "  Ohne „?dauer“ endet das Spiel wie gewohnt mit dem Ergebnis.",
             "  In uebersicht.html führt dahin der Link „… · Dauer“ unten in jeder Kachel.",
-            "", "Aufruf aus dem Terminal (im Projektordner P999.01_Games)",
+            "", "Aufruf aus dem Terminal (im Projektordner PY_999.01_Games)",
             "  Windows und Linux mit Python (unter Linux python3 statt py):",
             "    py start.py                Übersicht",
             "    py start.py quiz           ein Spiel",

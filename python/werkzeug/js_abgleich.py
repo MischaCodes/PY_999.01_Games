@@ -22,8 +22,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-HIER = Path(__file__).resolve().parent.parent  # P999.01_Games/python
-SPIELE = HIER.parent  # P999.01_Games
+HIER = Path(__file__).resolve().parent.parent  # PY_999.01_Games/python
+SPIELE = HIER.parent  # PY_999.01_Games
 ZIEL = HIER / "tests" / "js_werte.json"
 
 WOERTER = ["kaf5fe2e", "test", "bild3", "x1y2", "abc0123", "zz"]

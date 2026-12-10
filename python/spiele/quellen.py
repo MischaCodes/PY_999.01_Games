@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 
-SPIELE = Path(__file__).resolve().parent.parent.parent  # P999.01_Games
+SPIELE = Path(__file__).resolve().parent.parent.parent  # PY_999.01_Games
 SRC = SPIELE / "src"
 
 GENRES = ["Logik", "Wort", "Wissen", "Gedächtnis", "Reaktion", "Geschicklichkeit", "Weltraum"]

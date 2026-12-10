@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Startet die Übersicht oder ein Spiel im Browser – unter Windows 11 und Linux gleich.
 
-Aufruf (im Projektordner P999.01_Games, unter Windows py statt python3):
+Aufruf (im Projektordner PY_999.01_Games, unter Windows py statt python3):
     python3 start.py                  Übersicht (uebersicht.html)
     python3 start.py quiz             Spiel quiz im Standardbrowser
     python3 start.py quiz --dauer     Spiel quiz im Dauerbetrieb (Adresse mit „?dauer“)
